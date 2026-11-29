@@ -222,11 +222,11 @@ final class GlassChromeTests: XCTestCase {
     @MainActor
     func testReadableInkMeetsContrastOnGlass() throws {
         for scheme in [ColorScheme.light, ColorScheme.dark] {
-            let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
-            let previousAppearance = NSAppearance.current
-            NSAppearance.current = appearance
-            let formula = contrast(GlassInk.nsColor, over: scheme == .dark ? Ink.black : Ink.white)
-            NSAppearance.current = previousAppearance
+            let appearance = try XCTUnwrap(NSAppearance(named: scheme == .dark ? .darkAqua : .aqua))
+            var formula: CGFloat = 0
+            appearance.performAsCurrentDrawingAppearance {
+                formula = contrast(GlassInk.nsColor, over: scheme == .dark ? Ink.black : Ink.white)
+            }
             XCTAssertGreaterThanOrEqual(formula, 4.5, "\(scheme)")
             let plain = try capture(InkProbe(onCard: false), size: CGSize(width: 80, height: 40), scheme: scheme)
             let background = try XCTUnwrap(pixel(plain, CGPoint(x: 10, y: 20)))

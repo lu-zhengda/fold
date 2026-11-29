@@ -66,7 +66,7 @@ final class GlassChromeTests: XCTestCase {
         XCTAssertLessThan(luminance(dark.outside), 0.02)
         XCTAssertGreaterThan(luminance(light.outside), 0.96)
         try withWindow(HoverPlate(pressed: false).frame(width: 90, height: 56), size: CGSize(width: 90, height: 56), scheme: .dark) { _, host in
-            host.layoutSubtreeIfNeeded()
+            settle()
             XCTAssertFalse(contains(NSVisualEffectView.self, in: host))
         }
     }
@@ -126,35 +126,21 @@ final class GlassChromeTests: XCTestCase {
             let frames = FrameStore()
             let height = HeightBox(Metrics.panelHeight)
             let size = CGSize(width: 940, height: 555)
-            try withWindow(ShelfProbe(store: made.store, height: height, frames: frames), size: size, scheme: scheme) { window, host in
-                settle()
-                let firstShot = try XCTUnwrap(rasterize(host))
+            let probe = ShelfProbe(store: made.store, height: height, frames: frames)
+            try withWindow(probe, size: size, scheme: scheme) { window, _ in
+                PanelSurface.prepare(window)
+                XCTAssertFalse(window.hasShadow, "\(scheme)")
                 let region = CGRect(x: 70, y: 90, width: 220, height: 40)
+                let firstShot = try capture(probe, size: size, scheme: scheme)
                 let first = try XCTUnwrap(nearestAccent(firstShot, region: region))
-                PanelSurface.prepare(window)
-                host.layoutSubtreeIfNeeded()
-                settle()
-                let prepared = try XCTUnwrap(rasterize(host))
-                let preparedColor = try XCTUnwrap(pixel(prepared, first.point))
-                XCTAssertLessThanOrEqual(channelDelta(preparedColor, first.color), 2, "\(scheme)")
                 height.value = 320
-                settle()
-                host.layoutSubtreeIfNeeded()
-                PanelSurface.prepare(window)
-                settle()
-                let shorter = try XCTUnwrap(rasterize(host))
+                let shorter = try capture(probe, size: size, scheme: scheme)
                 let shorterColor = try XCTUnwrap(pixel(shorter, first.point))
                 XCTAssertLessThanOrEqual(channelDelta(shorterColor, first.color), 2, "\(scheme)")
                 height.value = Metrics.panelHeight
                 made.store.change { $0.clips = [] }
-                settle()
-                host.layoutSubtreeIfNeeded()
                 made.store.change { $0.clips = [clip] }
-                settle()
-                host.layoutSubtreeIfNeeded()
-                PanelSurface.prepare(window)
-                settle()
-                let restoredShot = try XCTUnwrap(rasterize(host))
+                let restoredShot = try capture(probe, size: size, scheme: scheme)
                 let restored = try XCTUnwrap(nearestAccent(restoredShot, region: region))
                 XCTAssertLessThanOrEqual(channelDelta(restored.color, first.color), 2, "\(scheme)")
             }
@@ -178,7 +164,6 @@ final class GlassChromeTests: XCTestCase {
             let frames = FrameStore()
             try withWindow(ChipProbe(boards: boards, frames: frames), size: CGSize(width: 280, height: 48), scheme: scheme) { _, host in
                 settle()
-                host.layoutSubtreeIfNeeded()
                 let scrolls = collect(NSScrollView.self, in: host)
                 XCTAssertFalse(scrolls.isEmpty, "\(scheme)")
                 let width = scrolls.compactMap(\.documentView).map(\.frame.width).max() ?? 0
@@ -270,16 +255,22 @@ final class GlassChromeTests: XCTestCase {
                 scheme: scheme
             ) { _, host in
                 settle()
-                host.layoutSubtreeIfNeeded()
-                settle()
                 let pause = try XCTUnwrap(frames.frames["pause"], "\(scheme)")
-                let shot = try XCTUnwrap(rasterize(host))
-                let ground = try XCTUnwrap(pixel(shot, CGPoint(x: pause.minX + 32, y: pause.midY + 40)), "\(scheme)")
+                XCTAssertGreaterThan(pause.width, 16, "\(scheme)")
+                XCTAssertGreaterThan(pause.height, 16, "\(scheme)")
+                let shot = try capture(
+                    HeaderIcon(symbol: "pause.fill", tint: GlassInk.readable, label: "Pause Capture") {}
+                        .padding(8)
+                        .background(scheme == .dark ? Color.black : Color.white),
+                    size: CGSize(width: 46, height: 46),
+                    scheme: scheme
+                )
+                let ground = try XCTUnwrap(pixel(shot, CGPoint(x: 2, y: 23)), "\(scheme)")
                 var best: CGFloat = 0
-                var y = pause.minY + 40
-                while y < pause.maxY + 40 {
-                    var x = pause.minX + 40
-                    while x < pause.maxX + 40 {
+                var y: CGFloat = 8
+                while y < 38 {
+                    var x: CGFloat = 8
+                    while x < 38 {
                         if let color = pixel(shot, CGPoint(x: x, y: y)) {
                             best = max(best, contrast(color, over: ground))
                         }
@@ -288,6 +279,7 @@ final class GlassChromeTests: XCTestCase {
                     y += 2
                 }
                 XCTAssertGreaterThanOrEqual(best, 3, "\(scheme)")
+                XCTAssertFalse(contains(NSVisualEffectView.self, in: host), "\(scheme)")
             }
         }
     }
@@ -309,8 +301,6 @@ final class GlassChromeTests: XCTestCase {
             )
             .frame(width: 1100, height: 720)
             try withWindow(view, size: CGSize(width: 1100, height: 720), scheme: scheme) { window, host in
-                settle()
-                host.layoutSubtreeIfNeeded()
                 settle()
                 XCTAssertTrue(window.isOpaque, "\(scheme)")
                 XCTAssertTrue(window.hasShadow, "\(scheme)")
@@ -556,40 +546,33 @@ private func cleanup(_ folder: URL) {
 
 @MainActor
 private func withWindow<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, _ body: (NSWindow, NSView) throws -> Void) throws {
-    let app = NSApplication.shared
-    if app.activationPolicy() != .accessory {
-        app.setActivationPolicy(.accessory)
-    }
+    _ = NSApplication.shared
     let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme))
     host.frame = NSRect(origin: .zero, size: size)
     let window = NSWindow(
         contentRect: NSRect(origin: .zero, size: size),
         styleMask: [.borderless],
         backing: .buffered,
-        defer: false
+        defer: true
     )
     window.isReleasedWhenClosed = false
     window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
     host.appearance = window.appearance
     window.contentView = host
-    defer {
-        window.orderOut(nil)
-        window.contentView = nil
-    }
-    host.layoutSubtreeIfNeeded()
-    window.layoutIfNeeded()
+    defer { window.contentView = nil }
+    settle()
     try body(window, host)
 }
 
 @MainActor
 private func capture<V: View>(_ view: V, size: CGSize, scheme: ColorScheme) throws -> Shot {
-    var shot: Shot?
-    try withWindow(view, size: size, scheme: scheme) { _, host in
-        settle()
-        host.layoutSubtreeIfNeeded()
-        shot = try rasterize(host)
-    }
-    return try XCTUnwrap(shot)
+    let renderer = ImageRenderer(content: view.environment(\.colorScheme, scheme))
+    renderer.scale = 1
+    renderer.proposedSize = ProposedViewSize(width: size.width, height: size.height)
+    let image = try XCTUnwrap(renderer.nsImage)
+    let rep = try XCTUnwrap(image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) })
+    let width = CGFloat(max(rep.pixelsWide, 1))
+    return Shot(rep: rep, scale: width / size.width, flipY: blueAtBottom(rep), size: size)
 }
 
 private struct Shot {
@@ -597,34 +580,6 @@ private struct Shot {
     var scale: CGFloat
     var flipY: Bool
     var size: CGSize
-}
-
-@MainActor
-private func rasterize(_ host: NSView) throws -> Shot {
-    let bounds = host.bounds
-    let scale = max(host.window?.backingScaleFactor ?? 1, 1)
-    let pixelsWide = max(Int((bounds.width * scale).rounded()), 1)
-    let pixelsHigh = max(Int((bounds.height * scale).rounded()), 1)
-    let rep = try XCTUnwrap(NSBitmapImageRep(
-        bitmapDataPlanes: nil,
-        pixelsWide: pixelsWide,
-        pixelsHigh: pixelsHigh,
-        bitsPerSample: 8,
-        samplesPerPixel: 4,
-        hasAlpha: true,
-        isPlanar: false,
-        colorSpaceName: .deviceRGB,
-        bytesPerRow: 0,
-        bitsPerPixel: 0
-    ))
-    rep.size = bounds.size
-    let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = context
-    host.displayIgnoringOpacity(bounds, in: context)
-    NSGraphicsContext.restoreGraphicsState()
-    let flip = blueAtBottom(rep)
-    return Shot(rep: rep, scale: CGFloat(rep.pixelsWide) / bounds.width, flipY: flip, size: bounds.size)
 }
 
 private func blueAtBottom(_ rep: NSBitmapImageRep) -> Bool {

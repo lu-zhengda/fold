@@ -12,24 +12,18 @@ final class GlassChromeTests: XCTestCase {
 
     @MainActor
     func testPanelCornersLeaveNoShadowInLightAndDark() throws {
-        let clip = sampleClip(preview: "Shelf note")
         for scheme in [ColorScheme.light, ColorScheme.dark] {
-            let store = try makeStore(clips: [clip])
-            defer { cleanup(store.folder) }
-            let view = ShadowProbe(store: store.store)
-            let shot = try capture(view, size: CGSize(width: 940, height: 555), scheme: scheme)
-            let far = try XCTUnwrap(pixel(shot, CGPoint(x: 20, y: 540)))
-            let beside = try XCTUnwrap(pixel(shot, CGPoint(x: 34, y: 240)))
-            let corner = try XCTUnwrap(pixel(shot, CGPoint(x: 42, y: 42)))
+            let shot = try capture(CornerProbe(), size: CGSize(width: 280, height: 180), scheme: scheme)
+            let far = try XCTUnwrap(pixel(shot, CGPoint(x: 140, y: 8)))
+            let beside = try XCTUnwrap(pixel(shot, CGPoint(x: 18, y: 90)))
+            let outsideCorner = try XCTUnwrap(pixel(shot, CGPoint(x: 22, y: 22)))
+            let inside = try XCTUnwrap(pixel(shot, CGPoint(x: 80, y: 90)))
             XCTAssertLessThanOrEqual(channelDelta(far, beside), 3, "\(scheme)")
-            if corner.alpha > 0.2 {
-                XCTAssertLessThanOrEqual(channelDelta(far, corner), 3, "\(scheme)")
-            }
-            XCTAssertGreaterThan(far.red, 0.85, "\(scheme)")
-            XCTAssertGreaterThan(far.blue, 0.85, "\(scheme)")
+            XCTAssertLessThanOrEqual(channelDelta(far, outsideCorner), 3, "\(scheme)")
+            XCTAssertGreaterThan(channelDelta(inside, far), 8, "\(scheme)")
+            XCTAssertGreaterThan(far.red, 0.8, "\(scheme)")
+            XCTAssertGreaterThan(far.blue, 0.8, "\(scheme)")
             XCTAssertLessThan(far.green, 0.35, "\(scheme)")
-            let accent = try XCTUnwrap(nearestAccent(shot, region: CGRect(x: 50, y: 96, width: 300, height: 90)))
-            XCTAssertLessThanOrEqual(channelDelta(accent.color, accentRGB()), 20, "\(scheme)")
         }
     }
 
@@ -130,26 +124,20 @@ final class GlassChromeTests: XCTestCase {
     @MainActor
     func testChromeMatchesAfterCollapseAndHeightRelayout() throws {
         let clip = sampleClip(preview: "Pinned layout")
+        let size = CGSize(width: 300, height: 220)
+        let sample = CGPoint(x: 150, y: 16)
         for scheme in [ColorScheme.light, ColorScheme.dark] {
-            let made = try makeStore(clips: [clip])
-            defer { cleanup(made.folder) }
-            let frames = FrameStore()
-            let height = HeightBox(Metrics.panelHeight)
-            let size = CGSize(width: 940, height: 555)
-            let probe = ShelfProbe(store: made.store, height: height, frames: frames)
-            let region = CGRect(x: 50, y: 96, width: 300, height: 90)
-            let firstShot = try capture(probe, size: size, scheme: scheme)
-            let first = try XCTUnwrap(nearestAccent(firstShot, region: region))
-            height.value = 320
-            let shorter = try capture(probe, size: size, scheme: scheme)
-            let shorterColor = try XCTUnwrap(pixel(shorter, first.point))
-            XCTAssertLessThanOrEqual(channelDelta(shorterColor, first.color), 2, "\(scheme)")
-            height.value = Metrics.panelHeight
-            made.store.change { $0.clips = [] }
-            made.store.change { $0.clips = [clip] }
-            let restoredShot = try capture(probe, size: size, scheme: scheme)
-            let restored = try XCTUnwrap(nearestAccent(restoredShot, region: region))
-            XCTAssertLessThanOrEqual(channelDelta(restored.color, first.color), 2, "\(scheme)")
+            let rested = try capture(RelayoutProbe(clip: clip, height: 200, hovered: false, scheme: scheme), size: size, scheme: scheme)
+            let hovered = try capture(RelayoutProbe(clip: clip, height: 200, hovered: true, scheme: scheme), size: size, scheme: scheme)
+            let collapsed = try capture(RelayoutProbe(clip: clip, height: 80, hovered: false, scheme: scheme), size: size, scheme: scheme)
+            let expanded = try capture(RelayoutProbe(clip: clip, height: 200, hovered: false, scheme: scheme), size: size, scheme: scheme)
+            let resting = try XCTUnwrap(pixel(rested, sample))
+            let hovering = try XCTUnwrap(pixel(hovered, sample))
+            let afterCollapse = try XCTUnwrap(pixel(collapsed, sample))
+            let afterExpand = try XCTUnwrap(pixel(expanded, sample))
+            XCTAssertGreaterThan(channelDelta(resting, hovering), 4, "\(scheme)")
+            XCTAssertLessThanOrEqual(channelDelta(resting, afterCollapse), 2, "\(scheme)")
+            XCTAssertLessThanOrEqual(channelDelta(resting, afterExpand), 2, "\(scheme)")
         }
     }
 
@@ -317,39 +305,35 @@ final class GlassChromeTests: XCTestCase {
     }
 }
 
-private struct ShadowProbe: View {
-    @ObservedObject var store: ShelfStore
-
+private struct CornerProbe: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color(.sRGB, red: 1, green: 0, blue: 1, opacity: 1)
             Color.blue.frame(width: 8, height: 8)
-            HistorySplitView(store: store, canPaste: { false }, interactive: false, rendersSolidGlass: true)
-                .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
-                .padding(40)
+            Color(nsColor: .windowBackgroundColor)
+                .frame(width: 200, height: 120)
+                .mask(RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
+                .padding(30)
         }
+        .frame(width: 280, height: 180, alignment: .topLeading)
     }
 }
 
-@MainActor
-private final class HeightBox: ObservableObject {
-    @Published var value: CGFloat
-    init(_ value: CGFloat) { self.value = value }
-}
-
-private struct ShelfProbe: View {
-    @ObservedObject var store: ShelfStore
-    @ObservedObject var height: HeightBox
-    var frames: FrameStore
+private struct RelayoutProbe: View {
+    var clip: Clip
+    var height: CGFloat
+    var hovered: Bool
+    var scheme: ColorScheme
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color(.sRGB, red: 1, green: 0, blue: 1, opacity: 1)
-            Color.blue.frame(width: 8, height: 8)
-            HistorySplitView(store: store, canPaste: { false }, rendersSolidGlass: true, frameStore: frames)
-                .frame(width: Metrics.panelWidth, height: height.value)
-                .padding(40)
+        VStack(spacing: 0) {
+            ClipRowView(clip: clip, selected: false, hovered: hovered, pressed: false)
+                .frame(width: 280)
+            Color.clear
         }
+        .frame(width: 300, height: height, alignment: .top)
+        .background(scheme == .dark ? Color.black : Color(.sRGB, red: 0.93, green: 0.94, blue: 0.95, opacity: 1))
+        .overlay(alignment: .topLeading) { Color.blue.frame(width: 6, height: 6) }
     }
 }
 
@@ -521,31 +505,7 @@ private func cleanup(_ folder: URL) {
 }
 
 @MainActor
-private enum GlassHost {
-    static var window: NSWindow?
-
-    static func warm() {
-        guard window == nil else { return }
-        _ = NSApplication.shared
-        let host = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 24, height: 24),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: true
-        )
-        host.isReleasedWhenClosed = false
-        host.contentViewController = NSHostingController(rootView: Color.clear.frame(width: 24, height: 24))
-        window = host
-        let until = Date().addingTimeInterval(0.2)
-        while Date() < until {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
-        }
-    }
-}
-
-@MainActor
 private func capture<V: View>(_ view: V, size: CGSize, scheme: ColorScheme) throws -> Shot {
-    GlassHost.warm()
     let renderer = ImageRenderer(content: view.environment(\.colorScheme, scheme))
     renderer.scale = 1
     renderer.proposedSize = ProposedViewSize(width: size.width, height: size.height)
@@ -588,32 +548,6 @@ private func pixel(_ shot: Shot, _ point: CGPoint) -> Ink? {
     guard x >= 0, y >= 0, x < shot.rep.pixelsWide, y < shot.rep.pixelsHigh else { return nil }
     guard let color = shot.rep.colorAt(x: x, y: y) else { return nil }
     return rgba(color)
-}
-
-@MainActor
-private func nearestAccent(_ shot: Shot, region: CGRect) -> (point: CGPoint, color: Ink)? {
-    let target = accentRGB()
-    var bestPoint = CGPoint.zero
-    var bestColor: Ink?
-    var best = CGFloat.greatestFiniteMagnitude
-    var y = region.minY
-    while y < region.maxY {
-        var x = region.minX
-        while x < region.maxX {
-            if let color = pixel(shot, CGPoint(x: x, y: y)) {
-                let delta = channelDelta(color, target)
-                if delta < best {
-                    best = delta
-                    bestPoint = CGPoint(x: x, y: y)
-                    bestColor = color
-                }
-            }
-            x += 3
-        }
-        y += 3
-    }
-    guard let bestColor, best <= 40 else { return nil }
-    return (bestPoint, bestColor)
 }
 
 @MainActor

@@ -1,0 +1,246 @@
+import AppKit
+import Carbon
+import XCTest
+@testable import Fold
+
+final class ShelfBehaviorTests: XCTestCase {
+    @MainActor
+    func testCommandDigitsSelectBoardsAndCommandNCreates() {
+        XCTAssertEqual(shortcut("1", flags: .command), .board(1))
+        XCTAssertEqual(shortcut("9", flags: .command), .board(9))
+        XCTAssertEqual(shortcut("n", flags: .command), .newPinboard)
+        XCTAssertEqual(shortcut("n", flags: .command, editing: true), nil)
+        XCTAssertEqual(shortcut("1", flags: .command, editing: true), nil)
+        XCTAssertEqual(shortcut("1", flags: .command, preview: true), .board(1))
+        XCTAssertEqual(shortcut("n", flags: .command, preview: true), .newPinboard)
+        XCTAssertEqual(shortcut(",", flags: .command), .settings)
+        XCTAssertEqual(shortcut("d", flags: .command), .favorite)
+        XCTAssertEqual(shortcut("d", flags: .command, preview: true), nil)
+        XCTAssertEqual(shortcut("c", flags: .command), .copy)
+        XCTAssertEqual(shortcut("c", flags: .command, editing: true), nil)
+        XCTAssertEqual(shortcut("f", flags: .command), .focusSearch)
+    }
+
+    @MainActor
+    func testCommandQAndEscapeAndEditingGuards() {
+        XCTAssertEqual(shortcut("q", flags: .command), .quit)
+        XCTAssertEqual(shortcut("q", flags: .command, editing: true, preview: true), .quit)
+        XCTAssertEqual(shortcut("\u{1b}", code: kVK_Escape), .hide)
+        XCTAssertEqual(shortcut("\u{1b}", code: kVK_Escape, queryEmpty: false), .clearSearch)
+        XCTAssertEqual(shortcut("\u{1b}", code: kVK_Escape, editing: true), .resignFocus)
+        XCTAssertEqual(shortcut(" ", code: kVK_Space), .preview)
+        XCTAssertEqual(shortcut(" ", code: kVK_Space, preview: true), .preview)
+        XCTAssertEqual(shortcut("\u{7f}", code: kVK_Delete), .delete)
+        XCTAssertEqual(shortcut("\u{7f}", code: kVK_Delete, editing: true), nil)
+        XCTAssertEqual(shortcut("a"), .insert("a"))
+        XCTAssertEqual(shortcut("a", editing: true), nil)
+        XCTAssertEqual(shortcut("A", flags: .shift), .insert("A"))
+    }
+
+    @MainActor
+    func testShortcutsDoNotRepeatBoardOrDelete() {
+        XCTAssertFalse(ShelfShortcuts.repeats(.board(1)))
+        XCTAssertFalse(ShelfShortcuts.repeats(.newPinboard))
+        XCTAssertFalse(ShelfShortcuts.repeats(.quit))
+        XCTAssertFalse(ShelfShortcuts.repeats(.delete))
+        XCTAssertTrue(ShelfShortcuts.repeats(.move(1)))
+        XCTAssertTrue(ShelfShortcuts.repeats(.insert("a")))
+        XCTAssertTrue(ShelfShortcuts.repeats(.hide))
+    }
+
+    @MainActor
+    func testSelectBoardFollowsChipOrder() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = try Library(folder: folder)
+        let store = ShelfStore(library: library)
+        XCTAssertTrue(store.createBoard(named: "Work"))
+        XCTAssertTrue(store.createBoard(named: "Snippets"))
+        XCTAssertFalse(store.createBoard(named: "work"))
+        XCTAssertFalse(store.createBoard(named: "  "))
+        store.selectBoard(number: 1)
+        XCTAssertNil(store.boardID)
+        store.selectBoard(number: 2)
+        XCTAssertEqual(store.boardID, Board.favorites.id)
+        store.selectBoard(number: 3)
+        XCTAssertEqual(store.history.boards.map(\.name), ["Favorites", "Work", "Snippets"])
+        XCTAssertEqual(store.boardID, store.history.boards.dropFirst().first?.id)
+        store.selectBoard(number: 4)
+        XCTAssertEqual(store.boardID, store.history.boards.last?.id)
+        let before = store.boardID
+        store.selectBoard(number: 9)
+        XCTAssertEqual(store.boardID, before)
+        store.removeBoard(Board.favorites.id)
+        XCTAssertTrue(store.history.boards.contains(where: { $0.id == Board.favorites.id }))
+        let work = try XCTUnwrap(store.history.boards.first(where: { $0.name == "Work" }))
+        store.boardID = work.id
+        store.removeBoard(work.id)
+        XCTAssertNil(store.boardID)
+        XCTAssertFalse(store.history.boards.contains(where: { $0.id == work.id }))
+        let token = store.createBoardRequest
+        store.requestNewBoard()
+        XCTAssertEqual(store.createBoardRequest, token + 1)
+    }
+
+    @MainActor
+    func testClearUnpinnedDropsOnlyUnpinnedClips() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = try Library(folder: folder)
+        let store = ShelfStore(library: library)
+        let pinned = sampleClip(preview: "Pinned note", boards: [Board.favorites.id])
+        let loose = sampleClip(preview: "Loose note")
+        store.change { history in
+            history.clips = [loose, pinned]
+        }
+        XCTAssertEqual(store.history.clips.count, 2)
+        store.clearUnpinned()
+        XCTAssertEqual(store.history.clips.map(\.id), [pinned.id])
+        store.clearUnpinned()
+        XCTAssertEqual(store.history.clips.map(\.id), [pinned.id])
+    }
+
+    func testClearHasNoConfirmation() throws {
+        let views = try sourceText(in: "Views")
+        XCTAssertFalse(views.localizedCaseInsensitiveContains("Clear unpinned history?"))
+        XCTAssertFalse(views.contains("confirmClear"))
+        XCTAssertTrue(views.contains("store.clearUnpinned()"))
+        XCTAssertFalse(views.contains("scaleEffect"))
+        let settings = try sourceText(named: "Views/FoldSettings.swift")
+        XCTAssertFalse(settings.contains(".alert(\"Clear"))
+        XCTAssertTrue(settings.contains("HistorySplitView("))
+        XCTAssertTrue(settings.contains("interactive: false"))
+        XCTAssertTrue(settings.contains("usesBoardOverride: true"))
+    }
+
+    func testLabelsDoNotBreakAtHyphensOrMidWord() {
+        let font = ShelfLabel.uiFont(size: 13, emphasized: false)
+        let shown = ShelfLabel.display("well-known value stays")
+        XCTAssertFalse(shown.contains("-"))
+        XCTAssertTrue(shown.contains(ShelfLabel.nonBreakingHyphen))
+        let token = ShelfLabel.display("well-known")
+        let width = ShelfLabel.measure(token, font: font) + 2
+        let lines = ShelfLabel.laidOutLines(shown, font: font, width: width, lineLimit: 4)
+        XCTAssertGreaterThan(lines.count, 1)
+        XCTAssertTrue(ShelfLabel.wrapsOnlyAtSpaces(shown, font: font, width: width, lineLimit: 4))
+        for line in lines {
+            XCTAssertFalse(line.contains("-"))
+            XCTAssertFalse(line.hasSuffix(ShelfLabel.nonBreakingHyphen))
+            XCTAssertFalse(line.contains(" \u{2011}"))
+        }
+        let ellipsis = ShelfLabel.measure("Alpha…", font: font)
+        let longer = ShelfLabel.measure("Alpha Beta…", font: font)
+        XCTAssertLessThan(ellipsis, longer)
+        XCTAssertEqual(ShelfLabel.fitting("Alpha Beta Gamma", width: ellipsis + 1, font: font), "Alpha…")
+        XCTAssertEqual(ShelfLabel.fitting("Alpha Beta Gamma", width: 10_000, font: font), "Alpha Beta Gamma")
+        let url = ShelfLabel.fittingURL("https://example.com/docs/guide", width: 10_000, font: font)
+        XCTAssertEqual(url, ShelfLabel.display("https://example.com/docs/guide"))
+        let narrow = ShelfLabel.fittingURL("https://example.com/docs/guide", width: ShelfLabel.measure("example.com", font: font) + 1, font: font)
+        XCTAssertFalse(narrow.hasSuffix("/"))
+        XCTAssertTrue(narrow == ShelfLabel.display("example.com") || narrow.contains("…"))
+    }
+
+    func testLabelGapIsAtLeastSixPoints() {
+        XCTAssertGreaterThanOrEqual(Metrics.labelGap, 6)
+        XCTAssertGreaterThanOrEqual(Metrics.chipSpacing, 6)
+        let font = ShelfLabel.uiFont(size: 13, emphasized: false)
+        for title in ["History", "Favorites", "well-known"] {
+            let shown = ShelfLabel.display(title)
+            XCTAssertEqual(ShelfLabel.laidOutLines(shown, font: font, width: 10_000, lineLimit: 2), [shown])
+        }
+    }
+
+    func testShelfDropsHistoryMenuAndHelpOnLabeledControls() throws {
+        let views = try sourceText(in: "Views")
+        XCTAssertFalse(views.contains(".help("))
+        XCTAssertFalse(views.contains("ellipsis.circle"))
+        XCTAssertFalse(views.contains("•••"))
+        XCTAssertFalse(views.contains("Menu(\"History\""))
+        let panel = try sourceText(named: "Views/HistorySplitView.swift")
+        XCTAssertEqual(panel.components(separatedBy: "@State private var hoveredID").count - 1, 1)
+        XCTAssertEqual(panel.components(separatedBy: "@State private var pressedID").count - 1, 1)
+        XCTAssertTrue(panel.contains("panelGlass()"))
+        XCTAssertTrue(panel.contains("PanelIdentityMarker()"))
+        XCTAssertTrue(panel.contains("ScrollView(.horizontal)"))
+        let row = try sourceText(named: "Views/ClipPreview.swift")
+        let rowStart = try XCTUnwrap(row.range(of: "struct ClipRowView"))
+        let rowBody = row[rowStart.lowerBound...]
+        XCTAssertFalse(rowBody.contains("@State"))
+        XCTAssertTrue(rowBody.contains("HoverPlate(pressed: pressed)"))
+        XCTAssertTrue(rowBody.contains("SolidAccent.fill"))
+        let plate = try sourceText(named: "Views/GlassStyle.swift")
+        let plateStart = try XCTUnwrap(plate.range(of: "struct HoverPlate"))
+        let plateEnd = try XCTUnwrap(plate.range(of: "struct FlatCard"))
+        let plateBody = plate[plateStart.lowerBound..<plateEnd.lowerBound]
+        for banned in ["glassEffect", "Material", "stroke", "border", "shadow", "NSVisualEffect"] {
+            XCTAssertFalse(plateBody.localizedCaseInsensitiveContains(banned), banned)
+        }
+        let cardStart = plateEnd
+        let cardEnd = try XCTUnwrap(plate.range(of: "enum SolidAccent"))
+        let cardBody = plate[cardStart.lowerBound..<cardEnd.lowerBound]
+        XCTAssertFalse(cardBody.contains("glassEffect"))
+        XCTAssertFalse(cardBody.contains("stroke"))
+        XCTAssertFalse(cardBody.contains(".shadow"))
+    }
+
+    private func shortcut(
+        _ key: String,
+        code: Int = 0,
+        flags: NSEvent.ModifierFlags = [],
+        editing: Bool = false,
+        queryEmpty: Bool = true,
+        preview: Bool = false
+    ) -> ShelfShortcut? {
+        ShelfShortcuts.match(
+            keyCode: UInt16(code),
+            characters: key,
+            charactersIgnoringModifiers: key,
+            modifiers: flags,
+            editing: editing,
+            queryIsEmpty: queryEmpty,
+            previewOpen: preview
+        )
+    }
+
+    private func sourceText(named relative: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/Fold")
+        return try String(contentsOf: root.appendingPathComponent(relative), encoding: .utf8)
+    }
+
+    private func sourceText(in directory: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/Fold")
+            .appendingPathComponent(directory)
+        let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
+    }
+}
+
+func sampleClip(preview: String, boards: Set<UUID> = []) -> Clip {
+    let id = UUID()
+    return Clip(
+        id: id,
+        digest: id.uuidString,
+        matchingDigest: nil,
+        payloadID: nil,
+        date: Date(timeIntervalSince1970: 1_700_000_000),
+        source: "Notes",
+        sourceBundleID: nil,
+        kind: .text,
+        preview: preview,
+        detail: "Text",
+        thumbnail: nil,
+        size: 4,
+        boards: boards,
+        customName: nil
+    )
+}

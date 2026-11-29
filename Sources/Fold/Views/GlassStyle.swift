@@ -1,0 +1,302 @@
+import AppKit
+import SwiftUI
+
+enum Metrics {
+    static let panelWidth: CGFloat = 860
+    static let panelHeight: CGFloat = 475
+    static let cardRadius: CGFloat = 18
+    static let rowRadius: CGFloat = 10
+    static let labelGap: CGFloat = 8
+    static let headerHeight: CGFloat = 54
+    static let rowHeight: CGFloat = 40
+    static let listWidth: CGFloat = 330
+    static let chipSpacing: CGFloat = 6
+}
+
+enum HoverPlateMetrics {
+    static let opacity = 0.08
+    static let pressedOpacity = 0.12
+    static let cornerRadius = Metrics.rowRadius
+}
+
+enum GlassInk {
+    static let readableOpacity = 0.85
+    static var readable: Color { Color.primary.opacity(readableOpacity) }
+}
+
+enum PanelChrome {
+    static let identifier = "fold-panel"
+}
+
+struct HoverPlate: View {
+    var pressed: Bool
+    var radius: CGFloat = HoverPlateMetrics.cornerRadius
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(Color.primary.opacity(pressed ? HoverPlateMetrics.pressedOpacity : HoverPlateMetrics.opacity))
+    }
+}
+
+struct FlatCard: View {
+    @Environment(\.colorScheme) private var scheme
+    var radius: CGFloat = Metrics.cardRadius
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(scheme == .dark ? Color.white.opacity(0.07) : Color.white.opacity(0.55))
+    }
+}
+
+enum SolidAccent {
+    @MainActor static var fill: Color {
+        let components = rgb
+        return Color(.sRGB, red: Double(components.0), green: Double(components.1), blue: Double(components.2), opacity: 1)
+    }
+
+    @MainActor static var rgb: (CGFloat, CGFloat, CGFloat) {
+        if let resolved = components(NSColor.controlAccentColor) { return resolved }
+        if let fallback = components(NSColor.systemBlue) { return fallback }
+        return (0, 0.478, 1)
+    }
+
+    @MainActor static func components(_ color: NSColor) -> (CGFloat, CGFloat, CGFloat)? {
+        guard let resolved = color.usingColorSpace(.sRGB) else { return nil }
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        guard resolved.getRed(&red, green: &green, blue: &blue, alpha: &alpha), alpha > 0.99 else { return nil }
+        return (red, green, blue)
+    }
+}
+
+struct PanelGlass: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous)
+        Group {
+            if reduceTransparency {
+                content.background(Color(nsColor: .windowBackgroundColor), in: shape)
+            } else {
+                GlassEffectContainer {
+                    content.glassEffect(.regular, in: shape)
+                }
+            }
+        }
+        .overlay {
+            if contrast == .increased {
+                shape.strokeBorder(Color.primary.opacity(0.55), lineWidth: 1)
+            }
+        }
+    }
+}
+
+extension View {
+    func panelGlass() -> some View { modifier(PanelGlass()) }
+}
+
+struct FramePreference: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { $1 })
+    }
+}
+
+@MainActor
+final class FrameStore {
+    var frames: [String: CGRect] = [:]
+
+    func merge(_ next: [String: CGRect]) {
+        for (key, rect) in next where rect.width > 0 || rect.height > 0 {
+            frames[key] = rect
+        }
+    }
+}
+
+extension View {
+    func reportFrame(_ name: String) -> some View {
+        background {
+            GeometryReader { geo in
+                Color.clear.preference(key: FramePreference.self, value: [name: geo.frame(in: .named("fold-canvas"))])
+            }
+        }
+    }
+}
+
+struct PanelIdentityMarker: NSViewRepresentable {
+    var identifier = PanelChrome.identifier
+
+    func makeNSView(context: Context) -> MarkerView {
+        let view = MarkerView(frame: .zero)
+        view.identifier = NSUserInterfaceItemIdentifier(identifier)
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.clear.cgColor
+        return view
+    }
+
+    func updateNSView(_ view: MarkerView, context: Context) {
+        view.identifier = NSUserInterfaceItemIdentifier(identifier)
+    }
+
+    final class MarkerView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+enum ShelfLabel {
+    static let nonBreakingHyphen = "\u{2011}"
+
+    static func display(_ text: String) -> String {
+        text.replacingOccurrences(of: "-", with: nonBreakingHyphen)
+    }
+
+    static func uiFont(size: CGFloat, emphasized: Bool) -> NSFont {
+        NSFont.systemFont(ofSize: size, weight: emphasized ? .semibold : .regular)
+    }
+
+    static func measure(_ text: String, font: NSFont) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    static func candidates(_ text: String) -> [String] {
+        let displayed = display(text)
+        let words = displayed.split(separator: " ").map(String.init)
+        var results = [displayed]
+        guard words.count > 1 else { return results }
+        var count = words.count - 1
+        while count >= 1 {
+            results.append(words.prefix(count).joined(separator: " ") + "…")
+            count -= 1
+        }
+        return results
+    }
+
+    static func fitting(_ text: String, width: CGFloat, font: NSFont) -> String {
+        let options = candidates(text)
+        for option in options where measure(option, font: font) <= max(width, 1) {
+            return option
+        }
+        return options.last ?? display(text)
+    }
+
+    static func fittingURL(_ url: String, width: CGFloat, font: NSFont) -> String {
+        let full = display(url)
+        let parts = url.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "").split(separator: "/").map(String.init)
+        var candidates = [full]
+        if parts.count > 2 {
+            candidates.append(display("\(parts[0])/…/\(parts[parts.count - 1])"))
+        }
+        if let host = parts.first {
+            candidates.append(display(host))
+        }
+        for candidate in candidates where measure(candidate, font: font) <= width {
+            return candidate
+        }
+        return candidates.last ?? full
+    }
+
+    static func laidOutLines(_ text: String, font: NSFont, width: CGFloat, lineLimit: Int) -> [String] {
+        lineFragments(for: text, font: font, width: width, lineLimit: lineLimit).map { fragment in
+            fragment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }.filter { !$0.isEmpty }
+    }
+
+    static func wrapsOnlyAtSpaces(_ text: String, font: NSFont, width: CGFloat, lineLimit: Int) -> Bool {
+        let starts = lineFragments(for: text, font: font, width: width, lineLimit: lineLimit).map(\.start)
+        let utf16 = text.utf16
+        for start in starts.dropFirst() {
+            guard start > 0, start <= utf16.count else { return false }
+            let index = utf16.index(utf16.startIndex, offsetBy: start)
+            let prior = utf16.index(before: index)
+            if utf16[prior] != 32 { return false }
+        }
+        return true
+    }
+
+    private struct LineFragment {
+        var start: Int
+        var text: String
+    }
+
+    private static func lineFragments(for text: String, font: NSFont, width: CGFloat, lineLimit: Int) -> [LineFragment] {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .left
+        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.hyphenationFactor = 0
+        let storage = NSTextStorage(string: text, attributes: [.font: font, .paragraphStyle: paragraph])
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: CGSize(width: max(width, 1), height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.maximumNumberOfLines = lineLimit
+        container.lineBreakMode = .byWordWrapping
+        layout.addTextContainer(container)
+        layout.ensureLayout(for: container)
+        let glyphRange = layout.glyphRange(for: container)
+        var fragments: [LineFragment] = []
+        layout.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, range, _ in
+            let characters = layout.characterRange(forGlyphRange: range, actualGlyphRange: nil)
+            guard characters.length > 0 else { return }
+            fragments.append(LineFragment(start: characters.location, text: (text as NSString).substring(with: characters)))
+        }
+        return fragments
+    }
+}
+
+struct WordFitText: View {
+    var text: String
+    var size: CGFloat = 13
+    var emphasized = false
+
+    var body: some View {
+        let options = ShelfLabel.candidates(text)
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, candidate in
+                Text(candidate)
+                    .font(.system(size: size, weight: emphasized ? .semibold : .regular))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            Text(options.last ?? ShelfLabel.display(text))
+                .font(.system(size: size, weight: emphasized ? .semibold : .regular))
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .accessibilityLabel(ShelfLabel.display(text))
+    }
+}
+
+struct URLFitText: View {
+    var url: String
+    var size: CGFloat = 14
+
+    var body: some View {
+        let full = ShelfLabel.display(url)
+        let parts = url.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "").split(separator: "/").map(String.init)
+        let shortened = parts.count > 2 ? ShelfLabel.display("\(parts[0])/…/\(parts[parts.count - 1])") : full
+        let host = ShelfLabel.display(parts.first ?? url)
+        ViewThatFits(in: .horizontal) {
+            Text(full).font(.system(size: size)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            Text(shortened).font(.system(size: size)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            Text(host).font(.system(size: size)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+        }
+        .foregroundStyle(SolidAccent.fill)
+        .accessibilityLabel(full)
+    }
+}
+
+enum HistoryStats {
+    static func unpinnedCount(_ history: History) -> Int {
+        history.clips.filter { $0.boards.isEmpty }.count
+    }
+
+    static func byteLabel(_ history: History) -> String {
+        let bytes = history.clips.reduce(0) { $0 + $1.size }
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: Int64(max(bytes, 0)))
+    }
+}

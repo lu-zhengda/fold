@@ -22,7 +22,7 @@ enum FoldApp {
 final class FoldDelegate: NSObject, NSApplicationDelegate {
     private let store = ShelfStore()
     private lazy var settings = FoldSettings()
-    private var settingsWindow: NSWindow?
+    private let settingsPresenter = SettingsWindowPresenter()
     private var panel: NSPanel!
     private var status: NSStatusItem!
     private var hotKey: HotKey?
@@ -45,7 +45,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.hasShadow = true
+        panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.contentView = NSHostingView(rootView: HistorySplitView(
@@ -53,7 +53,6 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
             copy: { [weak self] in self?.copyClip($0) },
             dismiss: { [weak self] in self?.hide() },
             openSettings: { [weak self] in self?.openSettings() },
-            enablePaste: { [weak self] in self?.enablePaste() },
             canPaste: { [weak self] in self?.canPaste ?? false }
         ))
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -113,18 +112,8 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         dismissPanel()
-        if settingsWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 290),
-                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.title = "Fold Settings"
-            window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: FoldSettingsView(settings: settings))
-            window.center()
-            settingsWindow = window
-        }
         settings.refreshLoginStatus()
-        NSApp.activate()
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        settingsPresenter.show(settings: settings, store: store, enablePaste: { [weak self] in self?.enablePaste() })
     }
 
     @objc private func checkForUpdates() {
@@ -147,8 +136,8 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         store.capture()
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         guard let bounds = screen?.visibleFrame else { return }
-        let width = min(860, bounds.width - 24)
-        let height = min(475, bounds.height - 24)
+        let width = min(Metrics.panelWidth, bounds.width - 24)
+        let height = min(Metrics.panelHeight, bounds.height - 24)
         panel.setFrame(NSRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2,
                               width: width, height: height), display: true)
         store.previewID = nil
@@ -185,7 +174,11 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private var canPaste: Bool { target?.isTerminated == false && AXIsProcessTrusted() }
+    private var allowsInsertion: Bool {
+        UserDefaults.standard.object(forKey: "automaticInsertion") as? Bool ?? true
+    }
+
+    private var canPaste: Bool { allowsInsertion && target?.isTerminated == false && AXIsProcessTrusted() }
 
     private func authorizeFile(_ url: URL) -> URL? {
         let picker = NSOpenPanel()
@@ -242,61 +235,66 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         guard !choosingFile, panel.isVisible, panel.attachedSheet == nil,
               event.window === panel || (event.window == nil && panel.isKeyWindow) else { return event }
         let editing = (panel.firstResponder as? NSTextView)?.isFieldEditor == true
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad])
-        if modifiers.subtracting(.capsLock) == .command, event.charactersIgnoringModifiers?.lowercased() == "d",
-           store.previewID == nil, let clip = store.selected {
-            if !event.isARepeat { store.toggle(clip, on: .favorites) }
-            return nil
-        }
-        if modifiers.subtracting(.capsLock) == .command, event.charactersIgnoringModifiers?.lowercased() == "c",
-           !editing, store.previewID == nil, let clip = store.selected {
-            copyClip(clip)
-            return nil
-        }
-        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
+        guard let shortcut = ShelfShortcuts.match(
+            keyCode: event.keyCode,
+            characters: event.characters,
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+            modifiers: event.modifierFlags,
+            editing: editing,
+            queryIsEmpty: store.query.isEmpty,
+            previewOpen: store.previewID != nil
+        ) else { return event }
+        if event.isARepeat && !ShelfShortcuts.repeats(shortcut) { return nil }
+        perform(shortcut)
+        return nil
+    }
+
+    private func perform(_ shortcut: ShelfShortcut) {
+        switch shortcut {
+        case .quit:
+            NSApp.terminate(nil)
+        case .newPinboard:
+            store.previewID = nil
+            store.requestNewBoard()
+        case .settings:
+            openSettings()
+        case .favorite:
+            if let clip = store.selected { store.toggle(clip, on: .favorites) }
+        case .copy:
+            if let clip = store.selected { copyClip(clip) }
+        case .focusSearch:
             store.previewID = nil
             store.searchFocusRequest += 1
-            return nil
-        }
-        guard modifiers.subtracting([.shift, .capsLock]).isEmpty else { return event }
-        if store.previewID != nil {
-            if [kVK_Space, kVK_Escape].contains(Int(event.keyCode)) {
-                store.previewID = nil
-                return nil
-            }
-            return event
-        }
-        switch Int(event.keyCode) {
-        case kVK_Delete, kVK_ForwardDelete:
-            guard !editing, modifiers.subtracting(.capsLock).isEmpty else { return event }
-            if !event.isARepeat, let clip = store.selected { store.delete(clip) }
-        case kVK_Space where !editing:
-            store.previewID = store.selected?.id
-        case kVK_Escape:
-            if !store.query.isEmpty {
-                store.query = ""
-            } else if editing {
-                panel.makeFirstResponder(nil)
-            } else {
-                hide()
-            }
-        case kVK_UpArrow: store.move(-1)
-        case kVK_LeftArrow where !editing: store.move(-1)
-        case kVK_DownArrow: store.move(1)
-        case kVK_RightArrow where !editing: store.move(1)
-        case kVK_Return where !editing, kVK_ANSI_KeypadEnter where !editing:
+        case .board(let number):
+            store.previewID = nil
+            store.selectBoard(number: number)
+        case .clearSearch:
+            store.query = ""
+        case .resignFocus:
+            panel.makeFirstResponder(nil)
+        case .hide:
+            hide()
+        case .delete:
+            if let clip = store.selected { store.delete(clip) }
+        case .preview:
+            store.previewID = store.previewID == nil ? store.selected?.id : nil
+        case .move(let delta):
+            store.move(delta)
+        case .paste:
             if let clip = store.selected { use(clip) }
-        default:
-            guard !editing, let characters = event.characters, !characters.isEmpty,
-                  characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) }) else { return event }
+        case .insert(let text):
             store.searchFocusRequest += 1
-            store.query += characters
+            store.query += text
         }
-        return nil
     }
 
     private func installEditMenu() {
         let main = NSMenu()
+        let appMenu = NSMenu()
+        let quit = appMenu.addItem(withTitle: "Quit Fold", action: #selector(quit), keyEquivalent: "q")
+        quit.target = self
+        let appItem = main.addItem(withTitle: "Fold", action: nil, keyEquivalent: "")
+        appItem.submenu = appMenu
         let menu = NSMenu(title: "Edit")
         for (title, selector, key) in [("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
             menu.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)

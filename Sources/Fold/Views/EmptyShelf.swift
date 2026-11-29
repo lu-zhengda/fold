@@ -6,10 +6,29 @@ struct EmptyShelf: View {
     let paused: Bool
 
     var body: some View {
-        ContentUnavailableView {
-            Label(searching ? "No matching clips" : board ? "Empty pinboard" : paused ? "Capture paused" : "Your clipboard history", systemImage: searching ? "magnifyingglass" : board ? "pin" : "clipboard")
-        } description: {
-            Text(searching ? "Try a different search." : board ? "Add clips from their Pinboards menu." : paused ? "Resume capture in Fold options." : "Copy text, images, or files to see them here.")
+        VStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 40, weight: .light))
+                .foregroundStyle(GlassInk.readable)
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Color.primary)
+                .reportFrame("empty-title")
         }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var symbol: String {
+        if searching { return "magnifyingglass" }
+        if board { return "pin" }
+        if paused { return "pause.circle" }
+        return "clipboard"
+    }
+
+    private var title: String {
+        if searching { return "No Matches" }
+        if board { return "Empty" }
+        if paused { return "Paused" }
+        return "No Clips"
     }
 }

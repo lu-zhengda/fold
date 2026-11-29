@@ -294,12 +294,12 @@ struct FoldSettingsView: View {
                     }
                 }
                 HStack(spacing: 4) {
-                    HeaderIcon(symbol: "plus", tint: GlassInk.readable, label: "New Pinboard") {
+                    HeaderIcon(symbol: "plus", tint: nil, label: "New Pinboard") {
                         boardName = ""
                         creatingBoard = true
                     }
                     .popover(isPresented: $creatingBoard, arrowEdge: .bottom) { newBoardForm }
-                    HeaderIcon(symbol: "minus", tint: GlassInk.readable, label: "Remove Pinboard") { confirmRemove = true }
+                    HeaderIcon(symbol: "minus", tint: nil, label: "Remove Pinboard") { confirmRemove = true }
                         .disabled(selectedBoardID == nil || selectedBoardID == Board.favorites.id)
                 }
             }
@@ -326,8 +326,6 @@ struct FoldSettingsView: View {
                 if let id = selectedBoardID { store.removeBoard(id) }
                 selectedBoardID = store.history.boards.first?.id
             }
-        } message: {
-            Text("Its clips will still be available in History, subject to your history limit.")
         }
     }
 

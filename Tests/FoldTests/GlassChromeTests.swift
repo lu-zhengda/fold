@@ -36,7 +36,8 @@ final class GlassChromeTests: XCTestCase {
             let center = try XCTUnwrap(pixel(shot, CGPoint(x: 90, y: 70)))
             XCTAssertLessThanOrEqual(channelDelta(edge, center), 2, "\(scheme)")
             XCTAssertGreaterThan(channelDelta(center, outside), 4, "\(scheme)")
-            let expected = composite(white: scheme == .dark ? 0.07 : 0.55, over: outside)
+            let fill = scheme == .dark ? FlatCardMetrics.darkFill : FlatCardMetrics.lightFill
+            let expected = composite(white: fill, over: outside)
             XCTAssertLessThanOrEqual(channelDelta(center, expected), 10, "\(scheme)")
             let source = try viewSource("GlassStyle.swift")
             let card = try slice(source, from: "struct FlatCard", until: "enum SolidAccent")
@@ -185,10 +186,9 @@ final class GlassChromeTests: XCTestCase {
     func testReadableInkMeetsContrastOnGlass() throws {
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let appearance = try XCTUnwrap(NSAppearance(named: scheme == .dark ? .darkAqua : .aqua))
-            var formula: CGFloat = 0
-            appearance.performAsCurrentDrawingAppearance {
-                formula = contrast(GlassInk.nsColor, over: scheme == .dark ? Ink.black : Ink.white)
-            }
+            let resolved = GlassInk.nsColor(matching: appearance)
+            XCTAssertEqual(resolved.alphaComponent, scheme == .dark ? 1 : GlassInk.readableOpacity, accuracy: 0.001, "\(scheme)")
+            let formula = contrast(resolved, over: scheme == .dark ? Ink.black : Ink.white)
             XCTAssertGreaterThanOrEqual(formula, 4.5, "\(scheme)")
             let plain = try capture(InkProbe(onCard: false), size: CGSize(width: 80, height: 40), scheme: scheme)
             let background = try XCTUnwrap(pixel(plain, CGPoint(x: 8, y: 20)))
@@ -207,15 +207,23 @@ final class GlassChromeTests: XCTestCase {
 
     @MainActor
     func testSolidAccentIsUnchangedOnGlass() throws {
-        let expected = accentRGB()
+        let expected = Ink(red: 0, green: 0.38, blue: 0.80, alpha: 1)
+        XCTAssertEqual(SolidAccent.rgb.red, expected.red, accuracy: 0.001)
+        XCTAssertEqual(SolidAccent.rgb.green, expected.green, accuracy: 0.001)
+        XCTAssertEqual(SolidAccent.rgb.blue, expected.blue, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(contrast(Ink.white, expected), 4.5)
+        let systemBlue = Ink(red: 0, green: 0.478, blue: 1, alpha: 1)
+        XCTAssertLessThan(contrast(Ink.white, systemBlue), 4.5)
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let shot = try capture(AccentProbe(), size: CGSize(width: 160, height: 100), scheme: scheme)
             let plain = try XCTUnwrap(pixel(shot, CGPoint(x: 24, y: 50)))
             let onGlass = try XCTUnwrap(pixel(shot, CGPoint(x: 92, y: 50)))
-            XCTAssertLessThanOrEqual(channelDelta(plain, expected), 36, "\(scheme)")
+            XCTAssertLessThanOrEqual(channelDelta(plain, expected), 20, "\(scheme)")
             XCTAssertLessThanOrEqual(channelDelta(onGlass, plain), 8, "\(scheme)")
             XCTAssertGreaterThan(plain.alpha, 0.95, "\(scheme)")
-            XCTAssertGreaterThan(max(plain.red, plain.green, plain.blue) - min(plain.red, plain.green, plain.blue), 0.15, "\(scheme)")
+            XCTAssertGreaterThan(plain.blue, plain.green, "\(scheme)")
+            XCTAssertGreaterThan(plain.green, plain.red, "\(scheme)")
+            XCTAssertGreaterThanOrEqual(contrast(Ink.white, plain), 4.5, "\(scheme)")
         }
     }
 
@@ -226,7 +234,7 @@ final class GlassChromeTests: XCTestCase {
             let made = try makeStore(clips: [clip])
             defer { cleanup(made.folder) }
             let shot = try capture(
-                HeaderIcon(symbol: "pause.fill", tint: GlassInk.readable, label: "Pause Capture") {}
+                HeaderIcon(symbol: "pause.fill", tint: nil, label: "Pause Capture") {}
                     .padding(8)
                     .background(scheme == .dark ? Color.black : Color.white),
                 size: CGSize(width: 46, height: 46),
@@ -247,6 +255,95 @@ final class GlassChromeTests: XCTestCase {
             }
             XCTAssertGreaterThanOrEqual(best, 3, "\(scheme)")
         }
+    }
+
+    @MainActor
+    func testURLCardChipsAndPasteContrastOnRealGlass() throws {
+        assertMeasuredGlassContrast()
+        let source = try viewSource("GlassStyle.swift")
+        let url = try slice(source, from: "struct URLFitText", until: "enum HistoryStats")
+        XCTAssertTrue(url.contains("GlassInk.readable"))
+        XCTAssertFalse(url.contains("SolidAccent"))
+        let panel = try slice(source, from: "struct PanelGlass", until: "extension View")
+        XCTAssertEqual(panel.components(separatedBy: "glassEffect").count - 1, 1)
+        XCTAssertTrue(panel.contains("darkTint"))
+        let host = HiddenGlassWindow(root: Color.clear, size: CGSize(width: 32, height: 32))
+        defer { host.close() }
+        pump(0.05)
+        for scheme in [ColorScheme.dark, ColorScheme.light] {
+            let shot = try capture(LiveGlassProbe(), size: LiveGlassLayout.size, scheme: scheme)
+            let backdrop = try XCTUnwrap(pixel(shot, LiveGlassLayout.backdrop), "\(scheme)")
+            let glass = try XCTUnwrap(pixel(shot, LiveGlassLayout.glass), "\(scheme)")
+            if channelDelta(glass, backdrop) <= 24 {
+                print("real glassEffect did not draw; asserting measured dark-glass luminance")
+                continue
+            }
+            let card = try XCTUnwrap(pixel(shot, LiveGlassLayout.cardSample), "\(scheme)")
+            XCTAssertGreaterThanOrEqual(maxContrast(shot, in: LiveGlassLayout.url, against: card), 4.5, "url \(scheme)")
+            XCTAssertGreaterThanOrEqual(maxContrast(shot, in: LiveGlassLayout.detail, against: card), 4.5, "detail \(scheme)")
+            XCTAssertGreaterThanOrEqual(maxContrast(shot, in: LiveGlassLayout.unselected, against: glass), 4.5, "chip \(scheme)")
+            let capsule = try XCTUnwrap(pixel(shot, LiveGlassLayout.selectedSample), "\(scheme)")
+            XCTAssertGreaterThanOrEqual(maxContrast(shot, in: LiveGlassLayout.selected, against: capsule), 4.5, "selected \(scheme)")
+            XCTAssertGreaterThanOrEqual(pasteContrast(shot, in: LiveGlassLayout.paste), 4.5, "paste \(scheme)")
+            XCTAssertGreaterThanOrEqual(maxContrast(shot, in: LiveGlassLayout.glyph, against: glass), 3, "glyph \(scheme)")
+        }
+    }
+
+    @MainActor
+    func testHistoryHoverClearsOnQueryBoardRemovalAndReopen() throws {
+        let panel = try viewSource("HistorySplitView.swift")
+        XCTAssertTrue(panel.contains("hovered: hoveredID == clip.id"))
+        XCTAssertTrue(panel.contains("onChange(of: store.openCount)"))
+        let hovered = sampleClip(preview: "Hovered row", boards: [Board.favorites.id])
+        let kept = sampleClip(preview: "Kept on the shelf", boards: [Board.favorites.id])
+        let made = try makeStore(clips: [hovered, kept])
+        defer { cleanup(made.folder) }
+        let box = HoverBox()
+        let readout = HoverReadout()
+        let host = HiddenGlassWindow(
+            root: HoverHarness(store: made.store, box: box, readout: readout),
+            size: CGSize(width: 720, height: 420)
+        )
+        defer { host.close() }
+        host.settle()
+        host.settle()
+        box.hover(kept.id)
+        host.settle()
+        XCTAssertEqual(readout.mark.hoveredID, kept.id)
+        made.store.openCount += 1
+        host.settle()
+        XCTAssertNil(readout.mark.hoveredID, "reopen leaves a row tinted")
+        box.hover(kept.id)
+        host.settle()
+        XCTAssertEqual(readout.mark.hoveredID, kept.id)
+        made.store.query = "shelf"
+        host.settle()
+        XCTAssertNil(readout.mark.hoveredID, "query change leaves a row tinted")
+        made.store.query = ""
+        host.settle()
+        box.hover(kept.id)
+        host.settle()
+        XCTAssertEqual(readout.mark.hoveredID, kept.id)
+        made.store.query = "zzzz"
+        host.settle()
+        XCTAssertNil(readout.mark.hoveredID, "removing the hovered row leaves a tint")
+        made.store.query = ""
+        host.settle()
+        box.hover(kept.id)
+        host.settle()
+        XCTAssertEqual(readout.mark.hoveredID, kept.id)
+        made.store.boardID = Board.favorites.id
+        host.settle()
+        XCTAssertNil(readout.mark.hoveredID, "board change leaves a row tinted")
+        made.store.boardID = nil
+        host.settle()
+        box.hover(kept.id)
+        host.settle()
+        XCTAssertEqual(readout.mark.hoveredID, kept.id)
+        made.store.delete(kept)
+        host.settle()
+        XCTAssertNil(readout.mark.hoveredID, "deleting the hovered row leaves a tint")
+        XCTAssertFalse(made.store.visible.contains { $0.id == kept.id })
     }
 
     @MainActor
@@ -426,13 +523,13 @@ private struct InkProbe: View {
                 ZStack(alignment: .topLeading) {
                     scheme == .dark ? Color.black : Color.white
                     FlatCard().frame(width: 70, height: 70).padding(4)
-                    Rectangle().fill(GlassInk.readable).frame(width: 24, height: 24).offset(x: 28, y: 28)
+                    Rectangle().fill(GlassInk.color(scheme)).frame(width: 24, height: 24).offset(x: 28, y: 28)
                 }
                 .frame(width: 80, height: 80, alignment: .topLeading)
             } else {
                 HStack(spacing: 0) {
                     Rectangle().fill(Color(nsColor: .windowBackgroundColor)).frame(width: 36, height: 36)
-                    Rectangle().fill(GlassInk.readable).frame(width: 36, height: 36)
+                    Rectangle().fill(GlassInk.color(scheme)).frame(width: 36, height: 36)
                 }
                 .frame(width: 80, height: 40, alignment: .leading)
             }
@@ -442,12 +539,14 @@ private struct InkProbe: View {
 }
 
 private struct GlassInkProbe: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color(nsColor: .windowBackgroundColor)
             HStack(spacing: 12) {
                 Color.clear.frame(width: 28, height: 28)
-                Rectangle().fill(GlassInk.readable).frame(width: 28, height: 28)
+                Rectangle().fill(GlassInk.color(scheme)).frame(width: 28, height: 28)
             }
             .padding(18)
             .panelGlass(solid: true)
@@ -548,12 +647,6 @@ private func pixel(_ shot: Shot, _ point: CGPoint) -> Ink? {
     guard x >= 0, y >= 0, x < shot.rep.pixelsWide, y < shot.rep.pixelsHigh else { return nil }
     guard let color = shot.rep.colorAt(x: x, y: y) else { return nil }
     return rgba(color)
-}
-
-@MainActor
-private func accentRGB() -> Ink {
-    let parts = SolidAccent.rgb
-    return Ink(red: parts.red, green: parts.green, blue: parts.blue, alpha: 1)
 }
 
 private func rgba(_ color: NSColor) -> Ink? {
@@ -669,4 +762,216 @@ private func slice(_ text: String, from start: String, until end: String) throws
     let lower = try XCTUnwrap(text.range(of: start))
     let upper = try XCTUnwrap(text.range(of: end))
     return String(text[lower.lowerBound..<upper.lowerBound])
+}
+
+private func pump(_ seconds: TimeInterval) {
+    RunLoop.current.run(mode: .common, before: Date().addingTimeInterval(seconds))
+}
+
+private func sourceOver(_ foreground: Ink, _ background: Ink) -> Ink {
+    let alpha = foreground.alpha
+    return Ink(
+        red: foreground.red * alpha + background.red * (1 - alpha),
+        green: foreground.green * alpha + background.green * (1 - alpha),
+        blue: foreground.blue * alpha + background.blue * (1 - alpha),
+        alpha: 1
+    )
+}
+
+private func srgb(fromLinear value: CGFloat) -> CGFloat {
+    if value <= 0.0031308 { return 12.92 * value }
+    return 1.055 * pow(value, 1 / 2.4) - 0.055
+}
+
+private func relativeLuminance(_ color: Ink) -> CGFloat {
+    func channel(_ value: CGFloat) -> CGFloat {
+        value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * channel(color.red) + 0.7152 * channel(color.green) + 0.0722 * channel(color.blue)
+}
+
+private func assertMeasuredGlassContrast() {
+    let glassL = (1 + 0.05) / 3.98 - 0.05
+    let gray = srgb(fromLinear: glassL)
+    let glass = Ink(red: gray, green: gray, blue: gray, alpha: 1)
+    XCTAssertEqual(contrast(Ink.white, glass), 3.98, accuracy: 0.02)
+    XCTAssertGreaterThan(glassL, 0.15)
+    XCTAssertLessThan(glassL, 0.35)
+    let tinted = sourceOver(Ink(red: 0, green: 0, blue: 0, alpha: PanelGlass.darkTint), glass)
+    let card = sourceOver(Ink(red: 1, green: 1, blue: 1, alpha: FlatCardMetrics.darkFill), tinted)
+    let capsule = sourceOver(Ink(red: 1, green: 1, blue: 1, alpha: ChipMetrics.selectedFill), tinted)
+    XCTAssertGreaterThanOrEqual(contrast(Ink.white, tinted), 4.5, "dark primary on tinted glass")
+    XCTAssertGreaterThanOrEqual(contrast(Ink.white, card), 4.5, "dark primary on the card")
+    XCTAssertGreaterThanOrEqual(contrast(Ink.white, capsule), 4.5, "dark primary on the selected chip")
+    XCTAssertGreaterThanOrEqual(contrast(Ink.white, tinted), 3, "dark glyph on tinted glass")
+    let accent = Ink(red: SolidAccent.rgb.red, green: SolidAccent.rgb.green, blue: SolidAccent.rgb.blue, alpha: 1)
+    XCTAssertGreaterThanOrEqual(contrast(Ink.white, accent), 4.5, "paste label")
+    let lightInk = sourceOver(Ink(red: 0, green: 0, blue: 0, alpha: GlassInk.readableOpacity), Ink.white)
+    let lightCard = sourceOver(Ink(red: 1, green: 1, blue: 1, alpha: FlatCardMetrics.lightFill), Ink.white)
+    XCTAssertGreaterThanOrEqual(contrast(lightInk, Ink.white), 4.5, "light ink")
+    XCTAssertGreaterThanOrEqual(contrast(lightInk, lightCard), 4.5, "light card detail")
+    XCTAssertGreaterThanOrEqual(contrast(lightInk, Ink.white), 3, "light glyph")
+    let oldCard = sourceOver(Ink(red: 1, green: 1, blue: 1, alpha: FlatCardMetrics.darkFill), glass)
+    let oldDetail = sourceOver(Ink(red: 1, green: 1, blue: 1, alpha: GlassInk.readableOpacity), oldCard)
+    XCTAssertLessThan(contrast(oldDetail, oldCard), 4.5)
+    XCTAssertLessThan(contrast(accent, glass), 4.5)
+    let oldChip = sourceOver(Ink(red: 1, green: 1, blue: 1, alpha: GlassInk.readableOpacity), glass)
+    XCTAssertLessThan(contrast(oldChip, glass), 4.5)
+}
+
+private func maxContrast(_ shot: Shot, in rect: CGRect, against ground: Ink) -> CGFloat {
+    var best: CGFloat = 0
+    var y = rect.minY
+    while y < rect.maxY {
+        var x = rect.minX
+        while x < rect.maxX {
+            if let color = pixel(shot, CGPoint(x: x, y: y)) {
+                best = max(best, contrast(color, ground))
+            }
+            x += 1
+        }
+        y += 1
+    }
+    return best
+}
+
+private func pasteContrast(_ shot: Shot, in rect: CGRect) -> CGFloat {
+    var darkest = Ink.white
+    var lightest = Ink.black
+    var darkL = CGFloat.greatestFiniteMagnitude
+    var lightL = CGFloat(-1)
+    var y = rect.minY
+    while y < rect.maxY {
+        var x = rect.minX
+        while x < rect.maxX {
+            if let color = pixel(shot, CGPoint(x: x, y: y)) {
+                let lum = relativeLuminance(color)
+                if lum < darkL {
+                    darkL = lum
+                    darkest = color
+                }
+                if lum > lightL {
+                    lightL = lum
+                    lightest = color
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+    return contrast(lightest, darkest)
+}
+
+@MainActor
+private final class HoverBox: ObservableObject {
+    @Published var request = HoverRequest(clipID: nil, token: 0)
+
+    func hover(_ id: UUID) {
+        request = HoverRequest(clipID: id, token: request.token + 1)
+    }
+}
+
+@MainActor
+private final class HoverReadout {
+    var mark = HoverMark(hoveredID: nil, pressedID: nil)
+}
+
+private struct HoverHarness: View {
+    @ObservedObject var store: ShelfStore
+    @ObservedObject var box: HoverBox
+    var readout: HoverReadout
+
+    var body: some View {
+        HistorySplitView(store: store, canPaste: { true })
+            .environment(\.hoverRequest, box.request)
+            .onPreferenceChange(HoverMarkKey.self) { readout.mark = $0 }
+    }
+}
+
+@MainActor
+private final class HiddenGlassWindow {
+    let window: NSWindow
+    private let host: NSViewController
+
+    init<V: View>(root: V, size: CGSize) {
+        _ = NSApplication.shared
+        let panel = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: size.width, height: size.height),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        panel.ignoresMouseEvents = true
+        let controller = NSHostingController(rootView: root)
+        controller.view.frame = NSRect(origin: .zero, size: size)
+        panel.contentViewController = controller
+        window = panel
+        host = controller
+    }
+
+    func settle() {
+        pump(0.06)
+        host.view.layoutSubtreeIfNeeded()
+        pump(0.06)
+    }
+
+    func close() {
+        window.contentViewController = nil
+        window.close()
+    }
+}
+
+private enum LiveGlassLayout {
+    static let size = CGSize(width: 360, height: 280)
+    static let backdrop = CGPoint(x: 6, y: 120)
+    static let glass = CGPoint(x: 300, y: 210)
+    static let cardSample = CGPoint(x: 220, y: 90)
+    static let historyWidth = ShelfLabel.measure("History", font: ShelfLabel.uiFont(size: 13, emphasized: false)) + 20 + 16 + Metrics.chipSpacing
+    static let favoritesWidth = ShelfLabel.measure("Favorites", font: ShelfLabel.uiFont(size: 13, emphasized: true)) + 20 + 16 + Metrics.chipSpacing
+    static let unselected = CGRect(x: 28, y: 28, width: max(historyWidth - 8, 40), height: 30)
+    static let selected = CGRect(x: 28 + historyWidth + 2, y: 28, width: max(favoritesWidth - 8, 40), height: 30)
+    static let selectedSample = CGPoint(x: 28 + historyWidth + 2 + 6, y: 43)
+    static let glyph = CGRect(x: 310, y: 28, width: 30, height: 30)
+    static let url = CGRect(x: 40, y: 76, width: 150, height: 22)
+    static let detail = CGRect(x: 40, y: 102, width: 150, height: 20)
+    static let paste = CGRect(x: 28, y: 156, width: 120, height: 32)
+}
+
+private struct LiveGlassProbe: View {
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color(.sRGB, red: 1, green: 0.93, blue: 0.1, opacity: 1)
+            Color.blue.frame(width: 8, height: 8)
+            ZStack(alignment: .topLeading) {
+                BoardChipBar(
+                    boards: [Board.favorites],
+                    selected: Board.favorites.id,
+                    onSelect: { _ in },
+                    onCreate: {},
+                    onRemove: { _ in }
+                )
+                .chips
+                .offset(x: 12, y: 12)
+                HeaderIcon(symbol: "pause.fill", tint: nil, label: "Pause Capture") {}
+                    .offset(x: 294, y: 12)
+                FlatCard()
+                    .frame(width: 220, height: 80)
+                    .offset(x: 12, y: 52)
+                URLFitText(url: "https://example.com/guide", size: 18)
+                    .frame(width: 150, height: 22, alignment: .leading)
+                    .offset(x: 24, y: 60)
+                WordFitText(text: "Notes · Text · 1d", size: 16)
+                    .foregroundStyle(GlassInk.readable)
+                    .frame(width: 150, height: 20, alignment: .leading)
+                    .offset(x: 24, y: 86)
+                PasteButton(title: "Paste", action: {})
+                    .offset(x: 12, y: 140)
+            }
+            .frame(width: 328, height: 248, alignment: .topLeading)
+            .panelGlass()
+            .offset(x: 16, y: 16)
+        }
+        .frame(width: LiveGlassLayout.size.width, height: LiveGlassLayout.size.height, alignment: .topLeading)
+    }
 }

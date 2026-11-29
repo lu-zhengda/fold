@@ -1,5 +1,33 @@
 import SwiftUI
 
+struct HoverRequest: Equatable {
+    var clipID: UUID?
+    var token: Int
+}
+
+private struct HoverRequestKey: EnvironmentKey {
+    static let defaultValue = HoverRequest(clipID: nil, token: 0)
+}
+
+extension EnvironmentValues {
+    var hoverRequest: HoverRequest {
+        get { self[HoverRequestKey.self] }
+        set { self[HoverRequestKey.self] = newValue }
+    }
+}
+
+struct HoverMark: Equatable {
+    var hoveredID: UUID?
+    var pressedID: UUID?
+}
+
+struct HoverMarkKey: PreferenceKey {
+    static var defaultValue = HoverMark(hoveredID: nil, pressedID: nil)
+    static func reduce(value: inout HoverMark, nextValue: () -> HoverMark) {
+        value = nextValue()
+    }
+}
+
 struct HistorySplitView: View {
     @ObservedObject var store: ShelfStore
     var use: (Clip) -> Void = { _ in }
@@ -12,6 +40,7 @@ struct HistorySplitView: View {
     var boardOverride: UUID? = nil
     var showsCardFill = true
     var frameStore: FrameStore? = nil
+    @Environment(\.hoverRequest) private var hoverRequest
     @State private var hoveredID: UUID?
     @State private var pressedID: UUID?
     @State private var creatingBoard = false
@@ -73,9 +102,23 @@ struct HistorySplitView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .reportFrame("panel")
+            .onChange(of: geo.size) { previous, next in
+                if abs(previous.width - next.width) > 4 || abs(previous.height - next.height) > 4 {
+                    clearHover()
+                }
+            }
+            .onChange(of: displayed.map(\.id)) { _, _ in
+                clearHover()
+            }
         }
         .coordinateSpace(name: "fold-canvas")
         .onPreferenceChange(FramePreference.self) { frameStore?.merge($0) }
+        .preference(key: HoverMarkKey.self, value: HoverMark(hoveredID: hoveredID, pressedID: pressedID))
+        .onChange(of: hoverRequest) { _, request in
+            guard request.token > 0, let clipID = request.clipID else { return }
+            hoveredID = clipID
+            pressedID = nil
+        }
         .panelGlass()
         .mask(RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
         .background { if interactive { PanelCorners() } }
@@ -86,14 +129,19 @@ struct HistorySplitView: View {
         }
         .accessibilityIdentifier(PanelChrome.identifier)
         .onChange(of: store.boardID) { _, _ in
+            clearHover()
             guard interactive else { return }
             store.query = ""
             store.selection = nil
             store.previewID = nil
         }
         .onChange(of: store.query) { _, _ in
+            clearHover()
             guard interactive else { return }
             store.selection = nil
+        }
+        .onChange(of: store.openCount) { _, _ in
+            clearHover()
         }
         .onChange(of: store.createBoardRequest) { _, _ in
             guard interactive else { return }
@@ -119,9 +167,12 @@ struct HistorySplitView: View {
                 if let board = boardPendingRemoval { store.removeBoard(board.id) }
                 boardPendingRemoval = nil
             }
-        } message: {
-            Text("Its clips will still be available in History, subject to your history limit.")
         }
+    }
+
+    private func clearHover() {
+        hoveredID = nil
+        pressedID = nil
     }
 
     private var removalPresented: Binding<Bool> {
@@ -160,12 +211,12 @@ struct HistorySplitView: View {
             }
             search
                 .reportFrame("search")
-            HeaderIcon(symbol: store.paused ? "play.fill" : "pause.fill", tint: store.paused ? .orange : GlassInk.readable, label: store.paused ? "Resume Capture" : "Pause Capture") {
+            HeaderIcon(symbol: store.paused ? "play.fill" : "pause.fill", tint: store.paused ? .orange : nil, label: store.paused ? "Resume Capture" : "Pause Capture") {
                 guard interactive else { return }
                 store.paused.toggle()
             }
             .reportFrame("pause")
-            HeaderIcon(symbol: "gearshape", tint: GlassInk.readable, label: "Settings") {
+            HeaderIcon(symbol: "gearshape", tint: nil, label: "Settings") {
                 guard interactive else { return }
                 openSettings()
             }
@@ -301,12 +352,17 @@ struct HistorySplitView: View {
     }
 }
 
+enum ChipMetrics {
+    static let selectedFill = 0.10
+}
+
 struct BoardChipBar: View {
     var boards: [Board]
     var selected: UUID?
     var onSelect: (UUID?) -> Void
     var onCreate: () -> Void
     var onRemove: (Board) -> Void
+    @Environment(\.colorScheme) private var scheme
 
     var chips: some View {
         HStack(spacing: 2) {
@@ -362,10 +418,10 @@ struct BoardChipBar: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .reportFrame(frame + ".label")
             }
-            .foregroundStyle(selected ? Color.primary : GlassInk.readable)
+            .foregroundStyle(selected ? Color.primary : GlassInk.color(scheme))
             .padding(.horizontal, 10)
             .frame(height: 30)
-            .background { if selected { Capsule().fill(Color.primary.opacity(0.10)) } }
+            .background { if selected { Capsule().fill(Color.primary.opacity(ChipMetrics.selectedFill)) } }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(ShelfLabel.display(title))
@@ -412,15 +468,16 @@ private struct RowInteractions: ViewModifier {
 
 struct HeaderIcon: View {
     var symbol: String
-    var tint: Color
+    var tint: Color?
     var label: String
     var action: () -> Void
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(tint)
+                .foregroundStyle(tint ?? GlassInk.color(scheme))
                 .frame(width: 30, height: 30)
         }
         .buttonStyle(.plain)

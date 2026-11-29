@@ -39,10 +39,7 @@ struct ShelfSearchField: NSViewRepresentable {
     }
 
     private func applyInk(_ field: NSTextField) {
-        var ink = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: GlassInk.readableOpacity)
-        field.effectiveAppearance.performAsCurrentDrawingAppearance {
-            ink = GlassInk.nsColor
-        }
+        let ink = GlassInk.nsColor(matching: field.effectiveAppearance)
         field.textColor = ink
         field.placeholderAttributedString = NSAttributedString(
             string: "Search",
@@ -69,15 +66,20 @@ struct ShelfSearchField: NSViewRepresentable {
 }
 
 extension GlassInk {
-    @MainActor static var nsColor: NSColor {
-        if let resolved = NSColor.labelColor.usingColorSpace(.sRGB) {
-            return NSColor(
-                srgbRed: resolved.redComponent,
-                green: resolved.greenComponent,
-                blue: resolved.blueComponent,
-                alpha: readableOpacity
-            )
+    @MainActor static func nsColor(matching appearance: NSAppearance) -> NSColor {
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let alpha: CGFloat = dark ? 1 : readableOpacity
+        var ink = NSColor(srgbRed: dark ? 1 : 0, green: dark ? 1 : 0, blue: dark ? 1 : 0, alpha: alpha)
+        appearance.performAsCurrentDrawingAppearance {
+            if let resolved = NSColor.labelColor.usingColorSpace(.sRGB) {
+                ink = NSColor(
+                    srgbRed: resolved.redComponent,
+                    green: resolved.greenComponent,
+                    blue: resolved.blueComponent,
+                    alpha: alpha
+                )
+            }
         }
-        return NSColor(srgbRed: 0, green: 0, blue: 0, alpha: readableOpacity)
+        return ink
     }
 }

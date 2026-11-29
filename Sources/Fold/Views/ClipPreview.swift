@@ -36,8 +36,8 @@ struct ClipCard: View {
                         .reportFrame("card-meta")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                CardIcon(symbol: favoriteOn ? "star.fill" : "star", tint: favoriteOn ? Color.yellow : GlassInk.readable, label: favoriteOn ? "Remove from Favorites" : "Add to Favorites", action: favorite)
-                CardIcon(symbol: "trash", tint: GlassInk.readable, label: "Delete", action: delete)
+                CardIcon(symbol: favoriteOn ? "star.fill" : "star", tint: favoriteOn ? Color.yellow : nil, label: favoriteOn ? "Remove from Favorites" : "Add to Favorites", action: favorite)
+                CardIcon(symbol: "trash", tint: nil, label: "Delete", action: delete)
                 PasteButton(title: canPaste ? "Paste" : "Copy", action: canPaste ? paste : copy)
                     .reportFrame("paste")
             }
@@ -159,15 +159,16 @@ struct SourceIcon: View {
 
 struct CardIcon: View {
     var symbol: String
-    var tint: Color
+    var tint: Color?
     var label: String
     var action: () -> Void
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(tint)
+                .foregroundStyle(tint ?? GlassInk.color(scheme))
                 .frame(width: 28, height: 28)
         }
         .buttonStyle(.plain)
@@ -230,9 +231,10 @@ struct ClipRowView: View {
     var selected: Bool
     var hovered: Bool
     var pressed: Bool
+    @Environment(\.colorScheme) private var scheme
 
     private var ink: Color { selected ? Color.white : Color.primary }
-    private var quiet: Color { selected ? Color.white : GlassInk.readable }
+    private var quiet: Color { selected ? Color.white : GlassInk.color(scheme) }
 
     var body: some View {
         HStack(spacing: 0) {

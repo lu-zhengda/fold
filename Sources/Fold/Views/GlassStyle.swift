@@ -21,7 +21,17 @@ enum HoverPlateMetrics {
 
 enum GlassInk {
     static let readableOpacity = 0.85
-    static var readable: Color { Color.primary.opacity(readableOpacity) }
+    static var readable: ReadableInk { ReadableInk() }
+
+    static func color(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.primary : Color.primary.opacity(readableOpacity)
+    }
+}
+
+struct ReadableInk: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> AnyShapeStyle {
+        AnyShapeStyle(GlassInk.color(environment.colorScheme))
+    }
 }
 
 enum PanelChrome {
@@ -38,13 +48,18 @@ struct HoverPlate: View {
     }
 }
 
+enum FlatCardMetrics {
+    static let darkFill = 0.07
+    static let lightFill = 0.55
+}
+
 struct FlatCard: View {
     @Environment(\.colorScheme) private var scheme
     var radius: CGFloat = Metrics.cardRadius
 
     var body: some View {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .fill(scheme == .dark ? Color.white.opacity(0.07) : Color.white.opacity(0.55))
+            .fill(scheme == .dark ? Color.white.opacity(FlatCardMetrics.darkFill) : Color.white.opacity(FlatCardMetrics.lightFill))
     }
 }
 
@@ -55,27 +70,21 @@ struct AccentRGB {
 }
 
 enum SolidAccent {
-    @MainActor static var fill: Color {
-        let components = rgb
-        return Color(.sRGB, red: Double(components.red), green: Double(components.green), blue: Double(components.blue), opacity: 1)
+    static let control = AccentRGB(red: 0, green: 0.38, blue: 0.80)
+
+    static var fill: Color {
+        Color(.sRGB, red: Double(control.red), green: Double(control.green), blue: Double(control.blue), opacity: 1)
     }
 
-    @MainActor static var rgb: AccentRGB {
-        if let resolved = components(NSColor.controlAccentColor) { return resolved }
-        if let fallback = components(NSColor.systemBlue) { return fallback }
-        return AccentRGB(red: 0, green: 0.478, blue: 1)
-    }
-
-    @MainActor static func components(_ color: NSColor) -> AccentRGB? {
-        guard let resolved = color.usingColorSpace(.sRGB), resolved.alphaComponent > 0.99 else { return nil }
-        return AccentRGB(red: resolved.redComponent, green: resolved.greenComponent, blue: resolved.blueComponent)
-    }
+    static var rgb: AccentRGB { control }
 }
 
 struct PanelGlass: ViewModifier {
+    static let darkTint = 0.20
     var solid = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous)
@@ -84,7 +93,7 @@ struct PanelGlass: ViewModifier {
                 content.background(Color(nsColor: .windowBackgroundColor), in: shape)
             } else {
                 GlassEffectContainer {
-                    content.glassEffect(.regular, in: shape)
+                    content.glassEffect(material, in: shape)
                 }
             }
         }
@@ -93,6 +102,10 @@ struct PanelGlass: ViewModifier {
                 shape.strokeBorder(Color.primary.opacity(0.55), lineWidth: 1)
             }
         }
+    }
+
+    private var material: Glass {
+        scheme == .dark ? .regular.tint(Color.black.opacity(Self.darkTint)) : .regular
     }
 }
 
@@ -285,7 +298,7 @@ struct URLFitText: View {
             Text(shortened).font(.system(size: size)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
             Text(host).font(.system(size: size)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
         }
-        .foregroundStyle(SolidAccent.fill)
+        .foregroundStyle(GlassInk.readable)
         .accessibilityLabel(full)
     }
 }

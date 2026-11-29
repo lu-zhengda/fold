@@ -153,6 +153,7 @@ final class ShelfBehaviorTests: XCTestCase {
     func testShelfDropsHistoryMenuAndHelpOnLabeledControls() throws {
         let views = try sourceText(in: "Views")
         XCTAssertFalse(views.contains(".help("))
+        XCTAssertFalse(views.contains("still be available in History"))
         XCTAssertFalse(views.contains("ellipsis.circle"))
         XCTAssertFalse(views.contains("•••"))
         XCTAssertFalse(views.contains("Menu(\"History\""))

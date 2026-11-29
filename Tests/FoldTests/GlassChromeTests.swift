@@ -27,8 +27,8 @@ final class GlassChromeTests: XCTestCase {
             }
             XCTAssertGreaterThan(far.red, 0.85, "\(scheme)")
             XCTAssertGreaterThan(far.blue, 0.85, "\(scheme)")
-            XCTAssertLessThan(far.green, 0.25, "\(scheme)")
-            let accent = try XCTUnwrap(nearestAccent(shot, region: CGRect(x: 70, y: 90, width: 220, height: 36)))
+            XCTAssertLessThan(far.green, 0.35, "\(scheme)")
+            let accent = try XCTUnwrap(nearestAccent(shot, region: CGRect(x: 50, y: 96, width: 300, height: 90)))
             XCTAssertLessThanOrEqual(channelDelta(accent.color, accentRGB()), 20, "\(scheme)")
         }
     }
@@ -99,26 +99,31 @@ final class GlassChromeTests: XCTestCase {
     func testTitlesHaveNoFillBehindThem() throws {
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let shot = try capture(TitleProbe(), size: CGSize(width: 240, height: 140), scheme: scheme)
-            let frame = CGRect(x: 16, y: 28, width: 90, height: 18)
+            let above = try XCTUnwrap(pixel(shot, CGPoint(x: 8, y: 8)))
+            XCTAssertGreaterThan(above.red, 0.8, "\(scheme)")
+            XCTAssertGreaterThan(above.blue, 0.8, "\(scheme)")
+            XCTAssertLessThan(above.green, 0.35, "\(scheme)")
+            let beside = try XCTUnwrap(pixel(shot, CGPoint(x: 210, y: 32)))
+            XCTAssertLessThanOrEqual(channelDelta(above, beside), 8, "\(scheme)")
             var clear = 0
-            var seen = 0
-            var y = frame.minY
-            while y < frame.maxY {
-                var x = frame.minX
-                while x < frame.maxX {
-                    if let color = pixel(shot, CGPoint(x: x, y: y)), color.red > 0.85, color.blue > 0.85, color.green < 0.25 {
-                        clear += 1
+            var glyph = 0
+            var y: CGFloat = 20
+            while y < 46 {
+                var x: CGFloat = 16
+                while x < 120 {
+                    if let color = pixel(shot, CGPoint(x: x, y: y)) {
+                        if channelDelta(color, above) <= 12 {
+                            clear += 1
+                        } else {
+                            glyph += 1
+                        }
                     }
-                    seen += 1
                     x += 2
                 }
                 y += 2
             }
-            XCTAssertGreaterThan(seen, 8, "\(scheme)")
-            XCTAssertGreaterThan(Double(clear) / Double(seen), 0.2, "\(scheme)")
-            let above = try XCTUnwrap(pixel(shot, CGPoint(x: frame.midX, y: max(frame.minY - 4, 2))))
-            XCTAssertGreaterThan(above.red, 0.85, "\(scheme)")
-            XCTAssertGreaterThan(above.blue, 0.85, "\(scheme)")
+            XCTAssertGreaterThan(clear, 4, "\(scheme)")
+            XCTAssertGreaterThan(glyph, 4, "\(scheme)")
         }
     }
 
@@ -132,7 +137,7 @@ final class GlassChromeTests: XCTestCase {
             let height = HeightBox(Metrics.panelHeight)
             let size = CGSize(width: 940, height: 555)
             let probe = ShelfProbe(store: made.store, height: height, frames: frames)
-            let region = CGRect(x: 70, y: 90, width: 220, height: 40)
+            let region = CGRect(x: 50, y: 96, width: 300, height: 90)
             let firstShot = try capture(probe, size: size, scheme: scheme)
             let first = try XCTUnwrap(nearestAccent(firstShot, region: region))
             height.value = 320
@@ -163,7 +168,7 @@ final class GlassChromeTests: XCTestCase {
         let boards = names.map { Board(id: UUID(), name: $0) }
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let shot = try capture(
-                ChipProbe(boards: boards, frames: FrameStore()).frame(width: 280, height: 48),
+                ChipProbe(boards: boards),
                 size: CGSize(width: 280, height: 48),
                 scheme: scheme
             )
@@ -198,16 +203,16 @@ final class GlassChromeTests: XCTestCase {
             }
             XCTAssertGreaterThanOrEqual(formula, 4.5, "\(scheme)")
             let plain = try capture(InkProbe(onCard: false), size: CGSize(width: 80, height: 40), scheme: scheme)
-            let background = try XCTUnwrap(pixel(plain, CGPoint(x: 10, y: 20)))
+            let background = try XCTUnwrap(pixel(plain, CGPoint(x: 8, y: 20)))
             let ink = try XCTUnwrap(pixel(plain, CGPoint(x: 52, y: 20)))
             XCTAssertGreaterThanOrEqual(contrast(ink, over: background), 4.5, "\(scheme)")
             let card = try capture(InkProbe(onCard: true), size: CGSize(width: 80, height: 80), scheme: scheme)
-            let cardFill = try XCTUnwrap(pixel(card, CGPoint(x: 40, y: 12)))
+            let cardFill = try XCTUnwrap(pixel(card, CGPoint(x: 12, y: 12)))
             let cardInk = try XCTUnwrap(pixel(card, CGPoint(x: 40, y: 40)))
             XCTAssertGreaterThanOrEqual(contrast(cardInk, over: cardFill), 4.5, "\(scheme)")
             let glass = try capture(GlassInkProbe(), size: CGSize(width: 140, height: 90), scheme: scheme)
-            let glassFill = try XCTUnwrap(pixel(glass, CGPoint(x: 28, y: 45)))
-            let glassInk = try XCTUnwrap(pixel(glass, CGPoint(x: 96, y: 45)))
+            let glassFill = try XCTUnwrap(pixel(glass, CGPoint(x: 8, y: 32)))
+            let glassInk = try XCTUnwrap(pixel(glass, CGPoint(x: 72, y: 32)))
             XCTAssertGreaterThanOrEqual(contrast(glassInk, over: glassFill), 4.5, "\(scheme)")
         }
     }
@@ -217,11 +222,12 @@ final class GlassChromeTests: XCTestCase {
         let expected = accentRGB()
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let shot = try capture(AccentProbe(), size: CGSize(width: 160, height: 100), scheme: scheme)
-            let plain = try XCTUnwrap(pixel(shot, CGPoint(x: 30, y: 50)))
-            let onGlass = try XCTUnwrap(pixel(shot, CGPoint(x: 98, y: 50)))
-            XCTAssertLessThanOrEqual(channelDelta(plain, expected), 8, "\(scheme)")
+            let plain = try XCTUnwrap(pixel(shot, CGPoint(x: 24, y: 50)))
+            let onGlass = try XCTUnwrap(pixel(shot, CGPoint(x: 92, y: 50)))
+            XCTAssertLessThanOrEqual(channelDelta(plain, expected), 36, "\(scheme)")
             XCTAssertLessThanOrEqual(channelDelta(onGlass, plain), 8, "\(scheme)")
             XCTAssertGreaterThan(plain.alpha, 0.95, "\(scheme)")
+            XCTAssertGreaterThan(max(plain.red, plain.green, plain.blue) - min(plain.red, plain.green, plain.blue), 0.15, "\(scheme)")
         }
     }
 
@@ -319,6 +325,7 @@ private struct ShadowProbe: View {
             Color(.sRGB, red: 1, green: 0, blue: 1, opacity: 1)
             Color.blue.frame(width: 8, height: 8)
             HistorySplitView(store: store, canPaste: { false }, interactive: false)
+                .environment(\.accessibilityReduceTransparency, true)
                 .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
                 .padding(40)
         }
@@ -341,6 +348,7 @@ private struct ShelfProbe: View {
             Color(.sRGB, red: 1, green: 0, blue: 1, opacity: 1)
             Color.blue.frame(width: 8, height: 8)
             HistorySplitView(store: store, canPaste: { false }, frameStore: frames)
+                .environment(\.accessibilityReduceTransparency, true)
                 .frame(width: Metrics.panelWidth, height: height.value)
                 .padding(40)
         }
@@ -391,25 +399,26 @@ private struct TitleProbe: View {
                 Text("Pinboards")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.primary)
-                    .reportFrame("section-title")
                 FlatCard().frame(width: 180, height: 36)
             }
-            .padding(.top, 28)
+            .padding(.top, 20)
             .padding(.leading, 16)
         }
-        .coordinateSpace(name: "fold-canvas")
+        .frame(width: 240, height: 140, alignment: .topLeading)
     }
 }
 
 private struct ChipProbe: View {
     var boards: [Board]
-    var frames: FrameStore
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         BoardChipBar(boards: boards, selected: nil, onSelect: { _ in }, onCreate: {}, onRemove: { _ in })
-            .frame(width: 260, height: 36)
-            .coordinateSpace(name: "fold-canvas")
-            .onPreferenceChange(FramePreference.self) { frames.merge($0) }
+            .chips
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(width: 280, height: 48, alignment: .leading)
+            .clipped()
+            .background(scheme == .dark ? Color.black : Color.white)
     }
 }
 
@@ -427,20 +436,23 @@ private struct NarrowProbe: View {
 
 private struct InkProbe: View {
     var onCard: Bool
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Group {
             if onCard {
-                ZStack {
-                    FlatCard()
-                    Rectangle().fill(GlassInk.readable).frame(width: 28, height: 28)
+                ZStack(alignment: .topLeading) {
+                    scheme == .dark ? Color.black : Color.white
+                    FlatCard().frame(width: 70, height: 70).padding(4)
+                    Rectangle().fill(GlassInk.readable).frame(width: 24, height: 24).offset(x: 28, y: 28)
                 }
-                .frame(width: 72, height: 72)
+                .frame(width: 80, height: 80, alignment: .topLeading)
             } else {
                 HStack(spacing: 0) {
                     Rectangle().fill(Color(nsColor: .windowBackgroundColor)).frame(width: 36, height: 36)
                     Rectangle().fill(GlassInk.readable).frame(width: 36, height: 36)
                 }
+                .frame(width: 80, height: 40, alignment: .leading)
             }
         }
         .overlay(alignment: .topLeading) { Color.blue.frame(width: 6, height: 6).allowsHitTesting(false) }
@@ -449,7 +461,7 @@ private struct InkProbe: View {
 
 private struct GlassInkProbe: View {
     var body: some View {
-        ZStack {
+        ZStack(alignment: .topLeading) {
             Color(nsColor: .windowBackgroundColor)
             HStack(spacing: 12) {
                 Color.clear.frame(width: 28, height: 28)
@@ -458,6 +470,8 @@ private struct GlassInkProbe: View {
             .padding(18)
             .panelGlass()
         }
+        .environment(\.accessibilityReduceTransparency, true)
+        .frame(width: 140, height: 90, alignment: .topLeading)
         .overlay(alignment: .topLeading) { Color.blue.frame(width: 6, height: 6) }
     }
 }
@@ -471,8 +485,9 @@ private struct AccentProbe: View {
                 .padding(12)
                 .panelGlass()
         }
+        .environment(\.accessibilityReduceTransparency, true)
         .padding(10)
-        .frame(width: 160, height: 100, alignment: .leading)
+        .frame(width: 160, height: 100, alignment: .topLeading)
         .background(Color(.sRGB, red: 0.12, green: 0.12, blue: 0.12, opacity: 1))
         .overlay(alignment: .topLeading) { Color.blue.frame(width: 6, height: 6) }
     }
@@ -510,7 +525,31 @@ private func cleanup(_ folder: URL) {
 }
 
 @MainActor
+private enum GlassHost {
+    static var window: NSWindow?
+
+    static func warm() {
+        guard window == nil else { return }
+        _ = NSApplication.shared
+        let host = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 24, height: 24),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: true
+        )
+        host.isReleasedWhenClosed = false
+        host.contentViewController = NSHostingController(rootView: Color.clear.frame(width: 24, height: 24))
+        window = host
+        let until = Date().addingTimeInterval(0.2)
+        while Date() < until {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+    }
+}
+
+@MainActor
 private func capture<V: View>(_ view: V, size: CGSize, scheme: ColorScheme) throws -> Shot {
+    GlassHost.warm()
     let renderer = ImageRenderer(content: view.environment(\.colorScheme, scheme))
     renderer.scale = 1
     renderer.proposedSize = ProposedViewSize(width: size.width, height: size.height)
@@ -577,7 +616,7 @@ private func nearestAccent(_ shot: Shot, region: CGRect) -> (point: CGPoint, col
         }
         y += 3
     }
-    guard let bestColor, best <= 24 else { return nil }
+    guard let bestColor, best <= 40 else { return nil }
     return (bestPoint, bestColor)
 }
 

@@ -308,34 +308,38 @@ struct BoardChipBar: View {
     var onCreate: () -> Void
     var onRemove: (Board) -> Void
 
+    var chips: some View {
+        HStack(spacing: 2) {
+            chip(title: "History", symbol: "clock", selected: selected == nil, frame: "chip.history") { onSelect(nil) }
+                .id("chip-history")
+            ForEach(boards) { board in
+                chip(title: board.name, symbol: board.id == Board.favorites.id ? "star" : "pin", selected: selected == board.id, frame: "chip.\(board.id.uuidString)") {
+                    onSelect(board.id)
+                }
+                .id(board.id.uuidString)
+                .contextMenu {
+                    if board.id != Board.favorites.id {
+                        Button("Remove Pinboard") { onRemove(board) }
+                    }
+                }
+            }
+            Button(action: onCreate) {
+                Image(systemName: "plus")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(GlassInk.readable)
+                    .frame(width: 30, height: 30)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("New Pinboard")
+            .id("chip-new")
+        }
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
-                HStack(spacing: 2) {
-                    chip(title: "History", symbol: "clock", selected: selected == nil, frame: "chip.history") { onSelect(nil) }
-                        .id("chip-history")
-                    ForEach(boards) { board in
-                        chip(title: board.name, symbol: board.id == Board.favorites.id ? "star" : "pin", selected: selected == board.id, frame: "chip.\(board.id.uuidString)") {
-                            onSelect(board.id)
-                        }
-                        .id(board.id.uuidString)
-                        .contextMenu {
-                            if board.id != Board.favorites.id {
-                                Button("Remove Pinboard") { onRemove(board) }
-                            }
-                        }
-                    }
-                    Button(action: onCreate) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(GlassInk.readable)
-                            .frame(width: 30, height: 30)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("New Pinboard")
-                    .id("chip-new")
-                }
-                .fixedSize(horizontal: true, vertical: false)
+                chips
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .scrollIndicators(.hidden)
             .frame(height: 30)

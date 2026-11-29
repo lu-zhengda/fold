@@ -4,7 +4,8 @@ import XCTest
 @testable import Fold
 
 final class PanelSurfaceTests: XCTestCase {
-    override class func setUp() {
+    override func setUp() {
+        super.setUp()
         setvbuf(stdout, nil, _IONBF, 0)
         setvbuf(stderr, nil, _IONBF, 0)
     }

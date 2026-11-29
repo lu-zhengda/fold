@@ -11,6 +11,7 @@ struct HistorySplitView: View {
     var usesBoardOverride = false
     var boardOverride: UUID? = nil
     var showsCardFill = true
+    var rendersSolidGlass = false
     var frameStore: FrameStore? = nil
     @State private var hoveredID: UUID?
     @State private var pressedID: UUID?
@@ -76,7 +77,7 @@ struct HistorySplitView: View {
         }
         .coordinateSpace(name: "fold-canvas")
         .onPreferenceChange(FramePreference.self) { frameStore?.merge($0) }
-        .panelGlass()
+        .panelGlass(solid: rendersSolidGlass)
         .mask(RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
         .background { if interactive { PanelCorners() } }
         .background {

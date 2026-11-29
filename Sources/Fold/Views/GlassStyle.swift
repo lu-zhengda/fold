@@ -73,13 +73,14 @@ enum SolidAccent {
 }
 
 struct PanelGlass: ViewModifier {
+    var solid = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous)
         Group {
-            if reduceTransparency {
+            if reduceTransparency || solid {
                 content.background(Color(nsColor: .windowBackgroundColor), in: shape)
             } else {
                 GlassEffectContainer {
@@ -96,7 +97,7 @@ struct PanelGlass: ViewModifier {
 }
 
 extension View {
-    func panelGlass() -> some View { modifier(PanelGlass()) }
+    func panelGlass(solid: Bool = false) -> some View { modifier(PanelGlass(solid: solid)) }
 }
 
 struct FramePreference: PreferenceKey {

@@ -324,8 +324,7 @@ private struct ShadowProbe: View {
         ZStack(alignment: .topLeading) {
             Color(.sRGB, red: 1, green: 0, blue: 1, opacity: 1)
             Color.blue.frame(width: 8, height: 8)
-            HistorySplitView(store: store, canPaste: { false }, interactive: false)
-                .environment(\.accessibilityReduceTransparency, true)
+            HistorySplitView(store: store, canPaste: { false }, interactive: false, rendersSolidGlass: true)
                 .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
                 .padding(40)
         }
@@ -347,8 +346,7 @@ private struct ShelfProbe: View {
         ZStack(alignment: .topLeading) {
             Color(.sRGB, red: 1, green: 0, blue: 1, opacity: 1)
             Color.blue.frame(width: 8, height: 8)
-            HistorySplitView(store: store, canPaste: { false }, frameStore: frames)
-                .environment(\.accessibilityReduceTransparency, true)
+            HistorySplitView(store: store, canPaste: { false }, rendersSolidGlass: true, frameStore: frames)
                 .frame(width: Metrics.panelWidth, height: height.value)
                 .padding(40)
         }
@@ -468,9 +466,8 @@ private struct GlassInkProbe: View {
                 Rectangle().fill(GlassInk.readable).frame(width: 28, height: 28)
             }
             .padding(18)
-            .panelGlass()
+            .panelGlass(solid: true)
         }
-        .environment(\.accessibilityReduceTransparency, true)
         .frame(width: 140, height: 90, alignment: .topLeading)
         .overlay(alignment: .topLeading) { Color.blue.frame(width: 6, height: 6) }
     }
@@ -483,9 +480,8 @@ private struct AccentProbe: View {
             Rectangle().fill(SolidAccent.fill)
                 .frame(width: 40, height: 40)
                 .padding(12)
-                .panelGlass()
+                .panelGlass(solid: true)
         }
-        .environment(\.accessibilityReduceTransparency, true)
         .padding(10)
         .frame(width: 160, height: 100, alignment: .topLeading)
         .background(Color(.sRGB, red: 0.12, green: 0.12, blue: 0.12, opacity: 1))

@@ -556,7 +556,10 @@ private func cleanup(_ folder: URL) {
 
 @MainActor
 private func withWindow<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, _ body: (NSWindow, NSView) throws -> Void) throws {
-    _ = NSApplication.shared
+    let app = NSApplication.shared
+    if app.activationPolicy() != .accessory {
+        app.setActivationPolicy(.accessory)
+    }
     let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme))
     host.frame = NSRect(origin: .zero, size: size)
     let window = NSWindow(
@@ -569,7 +572,6 @@ private func withWindow<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, _
     window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
     host.appearance = window.appearance
     window.contentView = host
-    window.orderFrontRegardless()
     defer {
         window.orderOut(nil)
         window.contentView = nil

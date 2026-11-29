@@ -11,9 +11,10 @@ final class SettingsWindowPresenter: NSObject, NSWindowDelegate {
         let window = self.window ?? makeWindow(settings: settings, store: store)
         self.window = window
         NSApp.setActivationPolicy(.regular)
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        window.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
     }
 
     nonisolated func windowWillClose(_ notification: Notification) {

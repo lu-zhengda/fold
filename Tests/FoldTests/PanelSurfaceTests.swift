@@ -4,6 +4,11 @@ import XCTest
 @testable import Fold
 
 final class PanelSurfaceTests: XCTestCase {
+    override class func setUp() {
+        setvbuf(stdout, nil, _IONBF, 0)
+        setvbuf(stderr, nil, _IONBF, 0)
+    }
+
     @MainActor
     func testCornersApplyWhenAttachedToWindow() throws {
         _ = NSApplication.shared

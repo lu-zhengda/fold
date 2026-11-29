@@ -48,26 +48,32 @@ struct FlatCard: View {
     }
 }
 
+struct AccentRGB {
+    var red: CGFloat
+    var green: CGFloat
+    var blue: CGFloat
+}
+
 enum SolidAccent {
     @MainActor static var fill: Color {
         let components = rgb
-        return Color(.sRGB, red: Double(components.0), green: Double(components.1), blue: Double(components.2), opacity: 1)
+        return Color(.sRGB, red: Double(components.red), green: Double(components.green), blue: Double(components.blue), opacity: 1)
     }
 
-    @MainActor static var rgb: (CGFloat, CGFloat, CGFloat) {
+    @MainActor static var rgb: AccentRGB {
         if let resolved = components(NSColor.controlAccentColor) { return resolved }
         if let fallback = components(NSColor.systemBlue) { return fallback }
-        return (0, 0.478, 1)
+        return AccentRGB(red: 0, green: 0.478, blue: 1)
     }
 
-    @MainActor static func components(_ color: NSColor) -> (CGFloat, CGFloat, CGFloat)? {
+    @MainActor static func components(_ color: NSColor) -> AccentRGB? {
         guard let resolved = color.usingColorSpace(.sRGB) else { return nil }
         var red: CGFloat = 0
         var green: CGFloat = 0
         var blue: CGFloat = 0
         var alpha: CGFloat = 0
         guard resolved.getRed(&red, green: &green, blue: &blue, alpha: &alpha), alpha > 0.99 else { return nil }
-        return (red, green, blue)
+        return AccentRGB(red: red, green: green, blue: blue)
     }
 }
 

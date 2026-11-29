@@ -19,36 +19,38 @@ enum ShelfShortcut: Equatable {
     case insert(String)
 }
 
+struct ShelfKeypress {
+    var keyCode: UInt16
+    var characters: String?
+    var charactersIgnoringModifiers: String?
+    var modifiers: NSEvent.ModifierFlags
+    var editing: Bool
+    var queryIsEmpty: Bool
+    var previewOpen: Bool
+}
+
 enum ShelfShortcuts {
-    static func match(
-        keyCode: UInt16,
-        characters: String?,
-        charactersIgnoringModifiers: String?,
-        modifiers: NSEvent.ModifierFlags,
-        editing: Bool,
-        queryIsEmpty: Bool,
-        previewOpen: Bool
-    ) -> ShelfShortcut? {
-        let flags = modifiers.intersection(.deviceIndependentFlagsMask).subtracting(.function).subtracting(.numericPad)
+    static func match(_ keypress: ShelfKeypress) -> ShelfShortcut? {
+        let flags = keypress.modifiers.intersection(.deviceIndependentFlagsMask).subtracting(.function).subtracting(.numericPad)
         let command = flags.subtracting(.capsLock) == .command
-        let key = charactersIgnoringModifiers?.lowercased()
+        let key = keypress.charactersIgnoringModifiers?.lowercased()
         if command {
             switch key {
             case "q":
                 return .quit
             case "n":
-                return editing ? nil : .newPinboard
+                return keypress.editing ? nil : .newPinboard
             case ",":
                 return .settings
             case "d":
-                return previewOpen ? nil : .favorite
+                return keypress.previewOpen ? nil : .favorite
             case "c":
-                if editing || previewOpen { return nil }
+                if keypress.editing || keypress.previewOpen { return nil }
                 return .copy
             case "f":
                 return .focusSearch
             case "1", "2", "3", "4", "5", "6", "7", "8", "9":
-                if editing { return nil }
+                if keypress.editing { return nil }
                 if let key, let number = Int(key) { return .board(number) }
                 return nil
             default:
@@ -56,32 +58,32 @@ enum ShelfShortcuts {
             }
         }
         guard flags.subtracting(.shift).subtracting(.capsLock).isEmpty else { return nil }
-        if previewOpen {
-            if keyCode == UInt16(kVK_Space) || keyCode == UInt16(kVK_Escape) { return .preview }
+        if keypress.previewOpen {
+            if keypress.keyCode == UInt16(kVK_Space) || keypress.keyCode == UInt16(kVK_Escape) { return .preview }
             return nil
         }
-        switch Int(keyCode) {
+        switch Int(keypress.keyCode) {
         case kVK_Delete, kVK_ForwardDelete:
-            guard !editing, flags.subtracting(.capsLock).isEmpty else { return nil }
+            guard !keypress.editing, flags.subtracting(.capsLock).isEmpty else { return nil }
             return .delete
-        case kVK_Space where !editing:
+        case kVK_Space where !keypress.editing:
             return .preview
         case kVK_Escape:
-            if !queryIsEmpty { return .clearSearch }
-            if editing { return .resignFocus }
+            if !keypress.queryIsEmpty { return .clearSearch }
+            if keypress.editing { return .resignFocus }
             return .hide
         case kVK_UpArrow:
             return .move(-1)
-        case kVK_LeftArrow where !editing:
+        case kVK_LeftArrow where !keypress.editing:
             return .move(-1)
         case kVK_DownArrow:
             return .move(1)
-        case kVK_RightArrow where !editing:
+        case kVK_RightArrow where !keypress.editing:
             return .move(1)
-        case kVK_Return where !editing, kVK_ANSI_KeypadEnter where !editing:
+        case kVK_Return where !keypress.editing, kVK_ANSI_KeypadEnter where !keypress.editing:
             return .paste
         default:
-            guard !editing, let characters, !characters.isEmpty,
+            guard !keypress.editing, let characters = keypress.characters, !characters.isEmpty,
                   characters.unicodeScalars.allSatisfy({ scalar in
                       !CharacterSet.controlCharacters.contains(scalar) && !(0xF700...0xF8FF).contains(scalar.value)
                   }) else { return nil }
@@ -93,7 +95,7 @@ enum ShelfShortcuts {
         switch shortcut {
         case .move, .paste, .insert, .clearSearch, .hide, .resignFocus, .preview:
             return true
-        case .quit, .newPinboard, .settings, .favorite, .copy, .focusSearch, .board(_), .delete:
+        case .quit, .newPinboard, .settings, .favorite, .copy, .focusSearch, .board, .delete:
             return false
         }
     }

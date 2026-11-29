@@ -16,12 +16,12 @@ final class GlassChromeTests: XCTestCase {
             let beside = try XCTUnwrap(pixel(shot, CGPoint(x: 34, y: 240)))
             let corner = try XCTUnwrap(pixel(shot, CGPoint(x: 42, y: 42)))
             XCTAssertLessThanOrEqual(channelDelta(far, beside), 3, "\(scheme)")
-            if corner.3 > 0.2 {
+            if corner.alpha > 0.2 {
                 XCTAssertLessThanOrEqual(channelDelta(far, corner), 3, "\(scheme)")
             }
-            XCTAssertGreaterThan(far.0, 0.85, "\(scheme)")
-            XCTAssertGreaterThan(far.2, 0.85, "\(scheme)")
-            XCTAssertLessThan(far.1, 0.25, "\(scheme)")
+            XCTAssertGreaterThan(far.red, 0.85, "\(scheme)")
+            XCTAssertGreaterThan(far.blue, 0.85, "\(scheme)")
+            XCTAssertLessThan(far.green, 0.25, "\(scheme)")
             let accent = try XCTUnwrap(nearestAccent(shot, region: CGRect(x: 70, y: 90, width: 220, height: 36)))
             XCTAssertLessThanOrEqual(channelDelta(accent.color, accentRGB()), 20, "\(scheme)")
         }
@@ -101,7 +101,7 @@ final class GlassChromeTests: XCTestCase {
             while y < frame.maxY {
                 var x = frame.minX
                 while x < frame.maxX {
-                    if let color = pixel(shot, CGPoint(x: x, y: y)), color.0 > 0.85, color.2 > 0.85, color.1 < 0.25 {
+                    if let color = pixel(shot, CGPoint(x: x, y: y)), color.red > 0.85, color.blue > 0.85, color.green < 0.25 {
                         clear += 1
                     }
                     seen += 1
@@ -112,8 +112,8 @@ final class GlassChromeTests: XCTestCase {
             XCTAssertGreaterThan(seen, 8, "\(scheme)")
             XCTAssertGreaterThan(Double(clear) / Double(seen), 0.2, "\(scheme)")
             let above = try XCTUnwrap(pixel(shot, CGPoint(x: frame.midX, y: max(frame.minY - 4, 2))))
-            XCTAssertGreaterThan(above.0, 0.85, "\(scheme)")
-            XCTAssertGreaterThan(above.2, 0.85, "\(scheme)")
+            XCTAssertGreaterThan(above.red, 0.85, "\(scheme)")
+            XCTAssertGreaterThan(above.blue, 0.85, "\(scheme)")
         }
     }
 
@@ -214,7 +214,7 @@ final class GlassChromeTests: XCTestCase {
     func testNarrowLabelsStayOnOneLine() throws {
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let shot = try capture(NarrowProbe(scheme: scheme), size: CGSize(width: 64, height: 48), scheme: scheme)
-            let backdrop: RGBA = scheme == .dark ? (0, 0, 0, 1) : (1, 1, 1, 1)
+            let backdrop = scheme == .dark ? Ink.black : Ink.white
             XCTAssertEqual(inkBands(shot, backdrop: backdrop), 1, "\(scheme)")
         }
     }
@@ -225,7 +225,7 @@ final class GlassChromeTests: XCTestCase {
             let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
             let previousAppearance = NSAppearance.current
             NSAppearance.current = appearance
-            let formula = contrast(GlassInk.nsColor, over: scheme == .dark ? (0, 0, 0, 1) : (1, 1, 1, 1))
+            let formula = contrast(GlassInk.nsColor, over: scheme == .dark ? Ink.black : Ink.white)
             NSAppearance.current = previousAppearance
             XCTAssertGreaterThanOrEqual(formula, 4.5, "\(scheme)")
             let plain = try capture(InkProbe(onCard: false), size: CGSize(width: 80, height: 40), scheme: scheme)
@@ -252,7 +252,7 @@ final class GlassChromeTests: XCTestCase {
             let onGlass = try XCTUnwrap(pixel(shot, CGPoint(x: 98, y: 50)))
             XCTAssertLessThanOrEqual(channelDelta(plain, expected), 8, "\(scheme)")
             XCTAssertLessThanOrEqual(channelDelta(onGlass, plain), 8, "\(scheme)")
-            XCTAssertGreaterThan(plain.3, 0.95, "\(scheme)")
+            XCTAssertGreaterThan(plain.alpha, 0.95, "\(scheme)")
         }
     }
 
@@ -487,7 +487,21 @@ private struct AccentProbe: View {
     }
 }
 
-private typealias RGBA = (CGFloat, CGFloat, CGFloat, CGFloat)
+private struct Ink {
+    var red: CGFloat
+    var green: CGFloat
+    var blue: CGFloat
+    var alpha: CGFloat
+
+    static let black = Ink(red: 0, green: 0, blue: 0, alpha: 1)
+    static let white = Ink(red: 1, green: 1, blue: 1, alpha: 1)
+}
+
+private struct PlateReading {
+    var center: Ink
+    var edge: Ink
+    var outside: Ink
+}
 
 @MainActor
 private func makeStore(clips: [Clip]) throws -> (store: ShelfStore, folder: URL) {
@@ -586,7 +600,7 @@ private func blueCount(_ rep: NSBitmapImageRep, y: Int) -> Int {
     let limit = min(24, rep.pixelsWide)
     var x = 0
     while x < limit {
-        if let color = rep.colorAt(x: x, y: y), let parts = rgba(color), parts.2 > 0.7, parts.0 < 0.25, parts.1 < 0.35 {
+        if let color = rep.colorAt(x: x, y: y), let parts = rgba(color), parts.blue > 0.7, parts.red < 0.25, parts.green < 0.35 {
             count += 1
         }
         x += 1
@@ -594,7 +608,7 @@ private func blueCount(_ rep: NSBitmapImageRep, y: Int) -> Int {
     return count
 }
 
-private func pixel(_ shot: Shot, _ point: CGPoint) -> RGBA? {
+private func pixel(_ shot: Shot, _ point: CGPoint) -> Ink? {
     let x = Int((point.x * shot.scale).rounded())
     let yPoint = shot.flipY ? shot.size.height - point.y : point.y
     let y = Int((yPoint * shot.scale).rounded())
@@ -604,10 +618,10 @@ private func pixel(_ shot: Shot, _ point: CGPoint) -> RGBA? {
 }
 
 @MainActor
-private func nearestAccent(_ shot: Shot, region: CGRect) -> (point: CGPoint, color: RGBA)? {
+private func nearestAccent(_ shot: Shot, region: CGRect) -> (point: CGPoint, color: Ink)? {
     let target = accentRGB()
     var bestPoint = CGPoint.zero
-    var bestColor: RGBA?
+    var bestColor: Ink?
     var best = CGFloat.greatestFiniteMagnitude
     var y = region.minY
     while y < region.maxY {
@@ -630,66 +644,66 @@ private func nearestAccent(_ shot: Shot, region: CGRect) -> (point: CGPoint, col
 }
 
 @MainActor
-private func accentRGB() -> RGBA {
+private func accentRGB() -> Ink {
     let parts = SolidAccent.rgb
-    return (parts.0, parts.1, parts.2, 1)
+    return Ink(red: parts.red, green: parts.green, blue: parts.blue, alpha: 1)
 }
 
-private func rgba(_ color: NSColor) -> RGBA? {
+private func rgba(_ color: NSColor) -> Ink? {
     guard let converted = color.usingColorSpace(.sRGB) else { return nil }
     var red: CGFloat = 0
     var green: CGFloat = 0
     var blue: CGFloat = 0
     var alpha: CGFloat = 0
     guard converted.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return nil }
-    return (red, green, blue, alpha)
+    return Ink(red: red, green: green, blue: blue, alpha: alpha)
 }
 
-private func channelDelta(_ lhs: RGBA, _ rhs: RGBA) -> CGFloat {
-    max(abs(lhs.0 - rhs.0), abs(lhs.1 - rhs.1), abs(lhs.2 - rhs.2), abs(lhs.3 - rhs.3)) * 255
+private func channelDelta(_ lhs: Ink, _ rhs: Ink) -> CGFloat {
+    max(abs(lhs.red - rhs.red), abs(lhs.green - rhs.green), abs(lhs.blue - rhs.blue), abs(lhs.alpha - rhs.alpha)) * 255
 }
 
-private func luminance(_ color: RGBA) -> CGFloat {
-    (color.0 + color.1 + color.2) / 3
+private func luminance(_ color: Ink) -> CGFloat {
+    (color.red + color.green + color.blue) / 3
 }
 
-private func composite(white: CGFloat, over base: RGBA) -> RGBA {
-    (
-        white + base.0 * (1 - white),
-        white + base.1 * (1 - white),
-        white + base.2 * (1 - white),
-        1
+private func composite(white: CGFloat, over base: Ink) -> Ink {
+    Ink(
+        red: white + base.red * (1 - white),
+        green: white + base.green * (1 - white),
+        blue: white + base.blue * (1 - white),
+        alpha: 1
     )
 }
 
-private func contrast(_ foreground: RGBA, over background: RGBA) -> CGFloat {
-    let blended = (
-        foreground.0 * foreground.3 + background.0 * (1 - foreground.3),
-        foreground.1 * foreground.3 + background.1 * (1 - foreground.3),
-        foreground.2 * foreground.3 + background.2 * (1 - foreground.3)
+private func contrast(_ foreground: Ink, over background: Ink) -> CGFloat {
+    let blended = Ink(
+        red: foreground.red * foreground.alpha + background.red * (1 - foreground.alpha),
+        green: foreground.green * foreground.alpha + background.green * (1 - foreground.alpha),
+        blue: foreground.blue * foreground.alpha + background.blue * (1 - foreground.alpha),
+        alpha: 1
     )
-    let back = (background.0, background.1, background.2)
-    return contrast(blended, back)
+    return contrast(blended, background)
 }
 
-private func contrast(_ color: NSColor, over background: RGBA) -> CGFloat {
+private func contrast(_ color: NSColor, over background: Ink) -> CGFloat {
     guard let parts = rgba(color) else { return 0 }
     return contrast(parts, over: background)
 }
 
-private func contrast(_ lhs: (CGFloat, CGFloat, CGFloat), _ rhs: (CGFloat, CGFloat, CGFloat)) -> CGFloat {
+private func contrast(_ lhs: Ink, _ rhs: Ink) -> CGFloat {
     func channel(_ value: CGFloat) -> CGFloat {
         value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
     }
-    func lum(_ color: (CGFloat, CGFloat, CGFloat)) -> CGFloat {
-        0.2126 * channel(color.0) + 0.7152 * channel(color.1) + 0.0722 * channel(color.2)
+    func lum(_ color: Ink) -> CGFloat {
+        0.2126 * channel(color.red) + 0.7152 * channel(color.green) + 0.0722 * channel(color.blue)
     }
     let lighter = max(lum(lhs), lum(rhs))
     let darker = min(lum(lhs), lum(rhs))
     return (lighter + 0.05) / (darker + 0.05)
 }
 
-private func inkBands(_ shot: Shot, backdrop: RGBA) -> Int {
+private func inkBands(_ shot: Shot, backdrop: Ink) -> Int {
     var bands = 0
     var inside = false
     var y = 0
@@ -711,7 +725,7 @@ private func inkBands(_ shot: Shot, backdrop: RGBA) -> Int {
 }
 
 @MainActor
-private func renderPlate(pressed: Bool, scheme: ColorScheme) throws -> (center: RGBA, edge: RGBA, outside: RGBA) {
+private func renderPlate(pressed: Bool, scheme: ColorScheme) throws -> PlateReading {
     let plate = HoverPlate(pressed: pressed)
         .frame(width: 90, height: 56)
         .padding(10)
@@ -726,7 +740,7 @@ private func renderPlate(pressed: Bool, scheme: ColorScheme) throws -> (center: 
     let center = try XCTUnwrap(rgba(try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2))))
     let edge = try XCTUnwrap(rgba(try XCTUnwrap(rep.colorAt(x: Int(Double(rep.pixelsWide) * 0.18), y: rep.pixelsHigh / 2))))
     let outside = try XCTUnwrap(rgba(try XCTUnwrap(rep.colorAt(x: 2, y: 2))))
-    return (center, edge, outside)
+    return PlateReading(center: center, edge: edge, outside: outside)
 }
 
 @MainActor

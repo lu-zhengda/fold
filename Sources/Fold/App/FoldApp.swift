@@ -235,7 +235,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         guard !choosingFile, panel.isVisible, panel.attachedSheet == nil,
               event.window === panel || (event.window == nil && panel.isKeyWindow) else { return event }
         let editing = (panel.firstResponder as? NSTextView)?.isFieldEditor == true
-        guard let shortcut = ShelfShortcuts.match(
+        guard let shortcut = ShelfShortcuts.match(ShelfKeypress(
             keyCode: event.keyCode,
             characters: event.characters,
             charactersIgnoringModifiers: event.charactersIgnoringModifiers,
@@ -243,7 +243,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
             editing: editing,
             queryIsEmpty: store.query.isEmpty,
             previewOpen: store.previewID != nil
-        ) else { return event }
+        )) else { return event }
         if event.isARepeat && !ShelfShortcuts.repeats(shortcut) { return nil }
         perform(shortcut)
         return nil

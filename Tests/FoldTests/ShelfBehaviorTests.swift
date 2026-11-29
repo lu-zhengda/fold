@@ -9,31 +9,31 @@ final class ShelfBehaviorTests: XCTestCase {
         XCTAssertEqual(shortcut("1", flags: .command), .board(1))
         XCTAssertEqual(shortcut("9", flags: .command), .board(9))
         XCTAssertEqual(shortcut("n", flags: .command), .newPinboard)
-        XCTAssertEqual(shortcut("n", flags: .command, editing: true), nil)
-        XCTAssertEqual(shortcut("1", flags: .command, editing: true), nil)
-        XCTAssertEqual(shortcut("1", flags: .command, preview: true), .board(1))
-        XCTAssertEqual(shortcut("n", flags: .command, preview: true), .newPinboard)
+        XCTAssertEqual(shortcut("n", flags: .command, state: .editing), nil)
+        XCTAssertEqual(shortcut("1", flags: .command, state: .editing), nil)
+        XCTAssertEqual(shortcut("1", flags: .command, state: .preview), .board(1))
+        XCTAssertEqual(shortcut("n", flags: .command, state: .preview), .newPinboard)
         XCTAssertEqual(shortcut(",", flags: .command), .settings)
         XCTAssertEqual(shortcut("d", flags: .command), .favorite)
-        XCTAssertEqual(shortcut("d", flags: .command, preview: true), nil)
+        XCTAssertEqual(shortcut("d", flags: .command, state: .preview), nil)
         XCTAssertEqual(shortcut("c", flags: .command), .copy)
-        XCTAssertEqual(shortcut("c", flags: .command, editing: true), nil)
+        XCTAssertEqual(shortcut("c", flags: .command, state: .editing), nil)
         XCTAssertEqual(shortcut("f", flags: .command), .focusSearch)
     }
 
     @MainActor
     func testCommandQAndEscapeAndEditingGuards() {
         XCTAssertEqual(shortcut("q", flags: .command), .quit)
-        XCTAssertEqual(shortcut("q", flags: .command, editing: true, preview: true), .quit)
+        XCTAssertEqual(shortcut("q", flags: .command, state: [.editing, .preview]), .quit)
         XCTAssertEqual(shortcut("\u{1b}", code: kVK_Escape), .hide)
-        XCTAssertEqual(shortcut("\u{1b}", code: kVK_Escape, queryEmpty: false), .clearSearch)
-        XCTAssertEqual(shortcut("\u{1b}", code: kVK_Escape, editing: true), .resignFocus)
+        XCTAssertEqual(shortcut("\u{1b}", code: kVK_Escape, state: .searching), .clearSearch)
+        XCTAssertEqual(shortcut("\u{1b}", code: kVK_Escape, state: .editing), .resignFocus)
         XCTAssertEqual(shortcut(" ", code: kVK_Space), .preview)
-        XCTAssertEqual(shortcut(" ", code: kVK_Space, preview: true), .preview)
+        XCTAssertEqual(shortcut(" ", code: kVK_Space, state: .preview), .preview)
         XCTAssertEqual(shortcut("\u{7f}", code: kVK_Delete), .delete)
-        XCTAssertEqual(shortcut("\u{7f}", code: kVK_Delete, editing: true), nil)
+        XCTAssertEqual(shortcut("\u{7f}", code: kVK_Delete, state: .editing), nil)
         XCTAssertEqual(shortcut("a"), .insert("a"))
-        XCTAssertEqual(shortcut("a", editing: true), nil)
+        XCTAssertEqual(shortcut("a", state: .editing), nil)
         XCTAssertEqual(shortcut("A", flags: .shift), .insert("A"))
     }
 
@@ -187,19 +187,17 @@ final class ShelfBehaviorTests: XCTestCase {
         _ key: String,
         code: Int = 0,
         flags: NSEvent.ModifierFlags = [],
-        editing: Bool = false,
-        queryEmpty: Bool = true,
-        preview: Bool = false
+        state: KeyState = []
     ) -> ShelfShortcut? {
-        ShelfShortcuts.match(
+        ShelfShortcuts.match(ShelfKeypress(
             keyCode: UInt16(code),
             characters: key,
             charactersIgnoringModifiers: key,
             modifiers: flags,
-            editing: editing,
-            queryIsEmpty: queryEmpty,
-            previewOpen: preview
-        )
+            editing: state.contains(.editing),
+            queryIsEmpty: !state.contains(.searching),
+            previewOpen: state.contains(.preview)
+        ))
     }
 
     private func sourceText(named relative: String) throws -> String {
@@ -223,6 +221,13 @@ final class ShelfBehaviorTests: XCTestCase {
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         return try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
     }
+}
+
+private struct KeyState: OptionSet {
+    var rawValue: Int
+    static let editing = KeyState(rawValue: 1)
+    static let searching = KeyState(rawValue: 2)
+    static let preview = KeyState(rawValue: 4)
 }
 
 func sampleClip(preview: String, boards: Set<UUID> = []) -> Clip {

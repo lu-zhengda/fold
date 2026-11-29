@@ -17,7 +17,7 @@ final class SettingsWindowPresenter: NSObject, NSWindowDelegate {
     }
 
     nonisolated func windowWillClose(_ notification: Notification) {
-        MainActor.assumeIsolated {
+        _ = MainActor.assumeIsolated {
             NSApp.setActivationPolicy(.accessory)
         }
     }

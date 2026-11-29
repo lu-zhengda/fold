@@ -70,13 +70,13 @@ struct ShelfSearchField: NSViewRepresentable {
 
 extension GlassInk {
     @MainActor static var nsColor: NSColor {
-        let resolved = NSColor.labelColor.usingColorSpace(.sRGB)
-        var red: CGFloat = 0
-        var green: CGFloat = 0
-        var blue: CGFloat = 0
-        var alpha: CGFloat = 0
-        if let resolved, resolved.getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
-            return NSColor(srgbRed: red, green: green, blue: blue, alpha: readableOpacity)
+        if let resolved = NSColor.labelColor.usingColorSpace(.sRGB) {
+            return NSColor(
+                srgbRed: resolved.redComponent,
+                green: resolved.greenComponent,
+                blue: resolved.blueComponent,
+                alpha: readableOpacity
+            )
         }
         return NSColor(srgbRed: 0, green: 0, blue: 0, alpha: readableOpacity)
     }

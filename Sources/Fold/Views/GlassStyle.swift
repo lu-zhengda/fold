@@ -67,13 +67,8 @@ enum SolidAccent {
     }
 
     @MainActor static func components(_ color: NSColor) -> AccentRGB? {
-        guard let resolved = color.usingColorSpace(.sRGB) else { return nil }
-        var red: CGFloat = 0
-        var green: CGFloat = 0
-        var blue: CGFloat = 0
-        var alpha: CGFloat = 0
-        guard resolved.getRed(&red, green: &green, blue: &blue, alpha: &alpha), alpha > 0.99 else { return nil }
-        return AccentRGB(red: red, green: green, blue: blue)
+        guard let resolved = color.usingColorSpace(.sRGB), resolved.alphaComponent > 0.99 else { return nil }
+        return AccentRGB(red: resolved.redComponent, green: resolved.greenComponent, blue: resolved.blueComponent)
     }
 }
 

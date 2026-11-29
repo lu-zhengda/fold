@@ -200,26 +200,28 @@ struct ClipThumb: View {
     var onAccent: Bool
 
     var body: some View {
-        Group {
-            if clip.kind == .color {
-                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(clip.swatch)
-            } else if let thumbnail = clip.thumbnail, let image = NSImage(data: thumbnail) {
-                Image(nsImage: image).resizable().scaledToFill()
-            } else if clip.kind == .files {
-                Image(nsImage: NSWorkspace.shared.icon(for: .file)).resizable()
-            } else {
-                Image(systemName: clip.kind.symbol)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(onAccent ? Color.white : Color.primary)
-                    .frame(width: 28, height: 28)
-                    .background {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill((onAccent ? Color.white : Color.primary).opacity(onAccent ? 0.18 : 0.07))
-                    }
-            }
+        artwork
+            .frame(width: 28, height: 28)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
+    @ViewBuilder private var artwork: some View {
+        if clip.kind == .color {
+            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(clip.swatch)
+        } else if let thumbnail = clip.thumbnail, let image = NSImage(data: thumbnail) {
+            Image(nsImage: image).resizable().scaledToFill()
+        } else if clip.kind == .files {
+            Image(nsImage: NSWorkspace.shared.icon(for: UTType.data)).resizable()
+        } else {
+            Image(systemName: clip.kind.symbol)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(onAccent ? Color.white : Color.primary)
+                .frame(width: 28, height: 28)
+                .background {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill((onAccent ? Color.white : Color.primary).opacity(onAccent ? 0.18 : 0.07))
+                }
         }
-        .frame(width: 28, height: 28)
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
 

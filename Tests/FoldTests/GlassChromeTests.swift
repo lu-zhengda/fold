@@ -257,6 +257,42 @@ final class GlassChromeTests: XCTestCase {
     }
 
     @MainActor
+    func testHeaderPauseGlyphContrastsInLightAndDark() throws {
+        let clip = sampleClip(preview: "Pause row")
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let made = try makeStore(clips: [clip])
+            defer { cleanup(made.folder) }
+            let frames = FrameStore()
+            let height = HeightBox(Metrics.panelHeight)
+            try withWindow(
+                ShelfProbe(store: made.store, height: height, frames: frames),
+                size: CGSize(width: 940, height: 555),
+                scheme: scheme
+            ) { _, host in
+                settle()
+                host.layoutSubtreeIfNeeded()
+                settle()
+                let pause = try XCTUnwrap(frames.frames["pause"], "\(scheme)")
+                let shot = try XCTUnwrap(rasterize(host))
+                let ground = try XCTUnwrap(pixel(shot, CGPoint(x: pause.minX + 32, y: pause.midY + 40)), "\(scheme)")
+                var best: CGFloat = 0
+                var y = pause.minY + 40
+                while y < pause.maxY + 40 {
+                    var x = pause.minX + 40
+                    while x < pause.maxX + 40 {
+                        if let color = pixel(shot, CGPoint(x: x, y: y)) {
+                            best = max(best, contrast(color, over: ground))
+                        }
+                        x += 2
+                    }
+                    y += 2
+                }
+                XCTAssertGreaterThanOrEqual(best, 3, "\(scheme)")
+            }
+        }
+    }
+
+    @MainActor
     func testSettingsPreviewHostsTheRealPanel() throws {
         let pinned = sampleClip(preview: "Pinned note", boards: [Board.favorites.id])
         let loose = sampleClip(preview: "Loose note")
@@ -651,12 +687,12 @@ private func accentRGB() -> Ink {
 
 private func rgba(_ color: NSColor) -> Ink? {
     guard let converted = color.usingColorSpace(.sRGB) else { return nil }
-    var red: CGFloat = 0
-    var green: CGFloat = 0
-    var blue: CGFloat = 0
-    var alpha: CGFloat = 0
-    guard converted.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return nil }
-    return Ink(red: red, green: green, blue: blue, alpha: alpha)
+    return Ink(
+        red: converted.redComponent,
+        green: converted.greenComponent,
+        blue: converted.blueComponent,
+        alpha: converted.alphaComponent
+    )
 }
 
 private func channelDelta(_ lhs: Ink, _ rhs: Ink) -> CGFloat {

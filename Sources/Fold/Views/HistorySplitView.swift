@@ -225,32 +225,7 @@ struct HistorySplitView: View {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(clips) { clip in
-                        ClipRowView(clip: clip, selected: clip.id == selected, hovered: hoveredID == clip.id, pressed: pressedID == clip.id)
-                            .reportFrame("row.\(clip.id.uuidString)")
-                            .onTapGesture(count: 2) { guard interactive else { return }; use(clip) }
-                            .onTapGesture { guard interactive else { return }; NSApp.keyWindow?.makeFirstResponder(nil); store.selection = clip.id }
-                            .onContinuousHover { phase in
-                                switch phase {
-                                case .active:
-                                    hoveredID = clip.id
-                                case .ended:
-                                    if hoveredID == clip.id { hoveredID = nil }
-                                    if pressedID == clip.id { pressedID = nil }
-                                }
-                            }
-                            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
-                                pressedID = clip.id
-                            }.onEnded { _ in
-                                if pressedID == clip.id { pressedID = nil }
-                            })
-                            .contextMenu { clipActions(clip) }
-                            .accessibilityAction(named: "Paste") { use(clip) }
-                            .accessibilityAction(named: "Copy") { copy(clip) }
-                            .accessibilityAction(named: "Preview") { store.selection = clip.id; store.previewID = clip.id }
-                            .accessibilityAction(named: "Favorite") { store.toggle(clip, on: .favorites) }
-                            .accessibilityAction(named: "Rename") { beginRename(clip) }
-                            .accessibilityAction(named: "Delete") { store.delete(clip) }
-                            .id(clip.id)
+                        historyRow(clip, selected: selected)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -259,6 +234,32 @@ struct HistorySplitView: View {
             .onChange(of: selected) { _, id in scroll.scrollTo(id) }
             .onChange(of: store.openCount) { _, _ in scroll.scrollTo(selected, anchor: .top) }
         }
+    }
+
+    private func historyRow(_ clip: Clip, selected: UUID) -> some View {
+        let row = ClipRowView(
+            clip: clip,
+            selected: clip.id == selected,
+            hovered: hoveredID == clip.id,
+            pressed: pressedID == clip.id
+        )
+        return row.modifier(RowInteractions(
+            clipID: clip.id,
+            interactive: interactive,
+            hoveredID: $hoveredID,
+            pressedID: $pressedID,
+            onOpen: { use(clip) },
+            onSelect: { store.selection = clip.id }
+        ))
+        .reportFrame("row.\(clip.id.uuidString)")
+        .contextMenu { clipActions(clip) }
+        .accessibilityAction(named: "Paste") { use(clip) }
+        .accessibilityAction(named: "Copy") { copy(clip) }
+        .accessibilityAction(named: "Preview") { store.selection = clip.id; store.previewID = clip.id }
+        .accessibilityAction(named: "Favorite") { store.toggle(clip, on: .favorites) }
+        .accessibilityAction(named: "Rename") { beginRename(clip) }
+        .accessibilityAction(named: "Delete") { store.delete(clip) }
+        .id(clip.id)
     }
 
     @ViewBuilder private func clipActions(_ clip: Clip) -> some View {
@@ -366,6 +367,42 @@ struct BoardChipBar: View {
         .accessibilityLabel(ShelfLabel.display(title))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .reportFrame(frame)
+    }
+}
+
+private struct RowInteractions: ViewModifier {
+    var clipID: UUID
+    var interactive: Bool
+    @Binding var hoveredID: UUID?
+    @Binding var pressedID: UUID?
+    var onOpen: () -> Void
+    var onSelect: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onTapGesture(count: 2) {
+                guard interactive else { return }
+                onOpen()
+            }
+            .onTapGesture {
+                guard interactive else { return }
+                NSApp.keyWindow?.makeFirstResponder(nil)
+                onSelect()
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active:
+                    hoveredID = clipID
+                case .ended:
+                    if hoveredID == clipID { hoveredID = nil }
+                    if pressedID == clipID { pressedID = nil }
+                }
+            }
+            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+                pressedID = clipID
+            }.onEnded { _ in
+                if pressedID == clipID { pressedID = nil }
+            })
     }
 }
 

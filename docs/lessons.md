@@ -15,7 +15,7 @@ Each entry: **date** — what happened — what changed (or what we learned).
 
 ## 2026-11-30
 
-**notarytool rejected the signed v2.2.0 disk image before upload.** Twice on the hosted runner, `notarytool submit` said `Fold-2.2.0.dmg must be a zip archive (.zip), flat installer package (.pkg), or UDIF disk image (.dmg)`, although the same steps had published v2.1.0 and the unsigned CI image attached fine. `release.sh` now checks with `hdiutil imageinfo` that the image is UDZO and that its signature verifies, then submits with `--force` to skip only notarytool's local sniff. Apple's service, `stapler validate`, `spctl` and `verify-image.sh --distribution` still check the image.
+**notarytool rejected the signed v2.2.0 disk image before upload.** Twice on the hosted runner, `notarytool submit` said `Fold-2.2.0.dmg must be a zip archive (.zip), flat installer package (.pkg), or UDIF disk image (.dmg)`, although the same steps had published v2.1.0 and the unsigned CI image attached fine. The first fix (#12) checked the image with `hdiutil imageinfo` before a `--force` submit, and that check showed the signed image really was unreadable ("corrupt image"), so `--force` was dropped. `check_image` now checks the image right after `hdiutil create` (falling back to a read-write image converted to UDZO), after Developer ID signing in `release.sh`, and after ad hoc signing in CI's `verify.sh`, so the failing step is named.
 
 ## 2026-11-24
 

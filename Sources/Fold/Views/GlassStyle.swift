@@ -80,11 +80,11 @@ enum SolidAccent {
 }
 
 enum StatusInk {
-    static let attentionLight = AccentRGB(red: 0.70, green: 0.26, blue: 0)
+    static let attentionLight = AccentRGB(red: 0.60, green: 0.20, blue: 0)
     static let attentionDark = AccentRGB(red: 1, green: 0.74, blue: 0.18)
     static let favoriteLight = AccentRGB(red: 0.56, green: 0.36, blue: 0)
     static let clearLight = AccentRGB(red: 0.68, green: 0.09, blue: 0.08)
-    static let clearDark = AccentRGB(red: 1, green: 0.92, blue: 0.86)
+    static let clearDark = AccentRGB(red: 1, green: 0.50, blue: 0.47)
 
     static func attention(_ scheme: ColorScheme) -> Color {
         fill(scheme == .dark ? attentionDark : attentionLight)

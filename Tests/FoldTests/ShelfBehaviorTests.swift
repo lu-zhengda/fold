@@ -130,6 +130,31 @@ final class ShelfBehaviorTests: XCTestCase {
     }
 
     @MainActor
+    func testCommandNWorksAgainAfterCreate() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = try Library(folder: folder)
+        let store = ShelfStore(library: library)
+        let focus = store.searchFocusRequest
+        let search = ShelfSearchTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 22))
+        XCTAssertTrue(store.createBoard(named: "Routes"))
+        ShelfKeyboard.restoreAfterBoardCreation(in: search.window)
+        let created = try XCTUnwrap(store.history.boards.last)
+        XCTAssertEqual(created.name, "Routes")
+        XCTAssertEqual(store.boardID, created.id)
+        XCTAssertEqual(store.searchFocusRequest, focus)
+        XCTAssertFalse(search.acceptsFirstResponder)
+        let editing = search.acceptsFirstResponder
+        XCTAssertEqual(shortcut("n", flags: .command, state: editing ? .editing : []), .newPinboard)
+        XCTAssertNil(shortcut("n", flags: .command, state: .editing))
+        XCTAssertNil(shortcut("1", flags: .command, state: .editing))
+        let history = try sourceText(named: "Views/HistorySplitView.swift")
+        XCTAssertTrue(history.contains("ShelfKeyboard.restoreAfterBoardCreation"))
+        let field = try sourceText(named: "Views/ShelfSearchField.swift")
+        XCTAssertTrue(field.contains("allowsKeyViewFocus"))
+    }
+
+    @MainActor
     func testClearUnpinnedDropsOnlyUnpinnedClips() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

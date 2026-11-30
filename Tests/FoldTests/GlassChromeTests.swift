@@ -340,11 +340,17 @@ final class GlassChromeTests: XCTestCase {
             let paused = maxContrast(shot, in: StatusGlassLayout.paused, against: pausedGround)
             let warning = maxContrast(shot, in: StatusGlassLayout.warning, against: warningGround)
             let star = maxContrast(shot, in: StatusGlassLayout.star, against: card)
-            let clear = maxContrast(shot, in: StatusGlassLayout.clear, against: card)
-            print("status contrast \(scheme) paused \(String(format: "%.2f", paused)) warning \(String(format: "%.2f", warning)) star \(String(format: "%.2f", star)) clear \(String(format: "%.2f", clear))")
-            XCTAssertGreaterThanOrEqual(paused, 3, "paused \(scheme) \(paused)")
-            XCTAssertGreaterThanOrEqual(warning, 3, "warning \(scheme) \(warning)")
+            let glyphFloor: CGFloat = scheme == .light ? 3.5 : 3
+            print("status contrast \(scheme) paused \(String(format: "%.2f", paused)) warning \(String(format: "%.2f", warning)) star \(String(format: "%.2f", star))")
+            XCTAssertGreaterThanOrEqual(paused, glyphFloor, "paused \(scheme) \(paused)")
+            XCTAssertGreaterThanOrEqual(warning, glyphFloor, "warning \(scheme) \(warning)")
             XCTAssertGreaterThanOrEqual(star, 3, "star \(scheme) \(star)")
+        }
+        for scheme in [ColorScheme.dark, ColorScheme.light] {
+            let shot = try captureSettingsClear(scheme)
+            let card = try XCTUnwrap(pixel(shot, SettingsClearLayout.cardGround), "\(scheme)")
+            let clear = maxContrast(shot, in: SettingsClearLayout.clear, against: card)
+            print("settings clear contrast \(scheme) \(String(format: "%.2f", clear))")
             XCTAssertGreaterThanOrEqual(clear, 4.5, "clear \(scheme) \(clear)")
         }
     }
@@ -884,11 +890,13 @@ private func assertMeasuredGlassContrast() {
     let favoriteLight = ink(StatusInk.favoriteLight)
     let clearLight = ink(StatusInk.clearLight)
     let clearDark = ink(StatusInk.clearDark)
-    XCTAssertGreaterThanOrEqual(contrast(attentionLight, Ink.white), 3, "paused light")
+    XCTAssertGreaterThanOrEqual(contrast(attentionLight, Ink.white), 3.5, "paused light")
     XCTAssertGreaterThanOrEqual(contrast(attentionDark, scrimmed), 3, "paused dark")
     XCTAssertGreaterThanOrEqual(contrast(favoriteLight, lightCard), 3, "star light")
     XCTAssertGreaterThanOrEqual(contrast(clearLight, lightCard), 4.5, "clear light")
-    XCTAssertGreaterThanOrEqual(contrast(clearDark, card), 4.5, "clear dark")
+    let settingsWindow = Ink(red: 0.15, green: 0.15, blue: 0.15, alpha: 1)
+    let settingsCard = sourceOver(Ink(red: 1, green: 1, blue: 1, alpha: FlatCardMetrics.darkFill), settingsWindow)
+    XCTAssertGreaterThanOrEqual(contrast(clearDark, settingsCard), 4.5, "clear dark")
     XCTAssertGreaterThanOrEqual(contrast(lightInk, Ink.white), 4.5, "light ink")
     XCTAssertGreaterThanOrEqual(contrast(lightInk, lightCard), 4.5, "light card detail")
     XCTAssertGreaterThanOrEqual(contrast(lightInk, Ink.white), 3, "light glyph")
@@ -1085,8 +1093,7 @@ private enum StatusGlassLayout {
     static let warning = CGRect(x: 36, y: 80, width: 30, height: 30)
     static let warningGround = CGPoint(x: 100, y: 90)
     static let star = CGRect(x: 156, y: 56, width: 28, height: 28)
-    static let clear = CGRect(x: 156, y: 126, width: 90, height: 28)
-    static let cardGround = CGPoint(x: 270, y: 140)
+    static let cardGround = CGPoint(x: 270, y: 80)
 }
 
 private struct StatusGlassProbe: View {
@@ -1109,11 +1116,6 @@ private struct StatusGlassProbe: View {
                     .offset(x: 120, y: 20)
                 CardIcon(symbol: "star.fill", tint: StatusInk.favorite(scheme), label: "Remove from Favorites") {}
                     .offset(x: 140, y: 40)
-                Text("Clear")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(StatusInk.clear(scheme))
-                    .frame(width: 90, height: 28, alignment: .leading)
-                    .offset(x: 140, y: 110)
             }
             .frame(width: 328, height: 210, alignment: .topLeading)
             .panelGlass()
@@ -1121,4 +1123,44 @@ private struct StatusGlassProbe: View {
         }
         .frame(width: StatusGlassLayout.canvas.width, height: StatusGlassLayout.canvas.height, alignment: .topLeading)
     }
+}
+
+private enum SettingsClearLayout {
+    static let canvas = CGSize(width: 300, height: 150)
+    static let clear = CGRect(x: 44, y: 52, width: 90, height: 28)
+    static let cardGround = CGPoint(x: 200, y: 64)
+}
+
+private struct SettingsClearProbe: View {
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color(nsColor: .windowBackgroundColor)
+            Color.blue.frame(width: 8, height: 8)
+            FlatCard(radius: 14)
+                .frame(width: 240, height: 88)
+                .offset(x: 24, y: 24)
+            Text("Clear")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(ClearInk())
+                .frame(width: 90, height: 28, alignment: .leading)
+                .offset(x: 44, y: 52)
+        }
+        .frame(width: SettingsClearLayout.canvas.width, height: SettingsClearLayout.canvas.height, alignment: .topLeading)
+    }
+}
+
+@MainActor
+private func captureSettingsClear(_ scheme: ColorScheme) throws -> Shot {
+    let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+    var shot: Shot?
+    var caught: Error?
+    appearance?.performAsCurrentDrawingAppearance {
+        do {
+            shot = try capture(SettingsClearProbe(), size: SettingsClearLayout.canvas, scheme: scheme)
+        } catch {
+            caught = error
+        }
+    }
+    if let caught { throw caught }
+    return try XCTUnwrap(shot)
 }

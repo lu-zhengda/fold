@@ -383,6 +383,9 @@ struct HistorySplitView: View {
     private func createBoard() {
         guard store.createBoard(named: newName) else { return }
         creatingBoard = false
+        DispatchQueue.main.async {
+            ShelfKeyboard.restoreAfterBoardCreation(in: NSApp.keyWindow)
+        }
     }
 }
 

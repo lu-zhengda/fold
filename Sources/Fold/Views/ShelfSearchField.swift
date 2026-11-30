@@ -1,6 +1,29 @@
 import AppKit
 import SwiftUI
 
+enum ShelfKeyboard {
+    static func restoreAfterBoardCreation(in window: NSWindow?) {
+        window?.makeFirstResponder(nil)
+    }
+}
+
+final class ShelfSearchTextField: NSTextField {
+    var allowsKeyViewFocus = false
+
+    override var acceptsFirstResponder: Bool { allowsKeyViewFocus }
+
+    override func mouseDown(with event: NSEvent) {
+        allowsKeyViewFocus = true
+        super.mouseDown(with: event)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { allowsKeyViewFocus = false }
+        return resigned
+    }
+}
+
 struct ShelfSearchField: NSViewRepresentable {
     @Binding var query: String
     let focusRequest: Int
@@ -8,8 +31,8 @@ struct ShelfSearchField: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+    func makeNSView(context: Context) -> ShelfSearchTextField {
+        let field = ShelfSearchTextField()
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
@@ -24,15 +47,17 @@ struct ShelfSearchField: NSViewRepresentable {
         return field
     }
 
-    func updateNSView(_ field: NSTextField, context: Context) {
+    func updateNSView(_ field: ShelfSearchTextField, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
         applyInk(field)
         if field.stringValue != query { field.stringValue = query }
         guard coordinator.lastFocusRequest != focusRequest else { return }
         coordinator.lastFocusRequest = focusRequest
+        field.allowsKeyViewFocus = true
         DispatchQueue.main.async {
             guard let window = field.window else { return }
+            field.allowsKeyViewFocus = true
             window.makeFirstResponder(field)
             field.currentEditor()?.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
         }

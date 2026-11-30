@@ -10,7 +10,7 @@ enum ShelfKeyboard {
 
     private static func refuseSearchKeyView(in view: NSView?) {
         guard let view else { return }
-        if let field = view as? NSTextField, field.accessibilityLabel == "Search" {
+        if let field = view as? NSTextField, field.accessibilityLabel() == "Search" {
             field.refusesFirstResponder = true
         }
         for child in view.subviews {

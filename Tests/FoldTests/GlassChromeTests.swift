@@ -942,6 +942,7 @@ private func windowShot(_ host: HiddenGlassWindow, size: CGSize, note: String) t
     return Shot(rep: rep, scale: width / size.width, flipY: blueAtBottom(rep), size: size)
 }
 
+@discardableResult
 private func withinGlassLimit<T>(_ seconds: TimeInterval = 20, note: String, _ body: () throws -> T) rethrows -> T {
     let deadline = GlassDeadline(seconds, note: note)
     defer { deadline.end() }

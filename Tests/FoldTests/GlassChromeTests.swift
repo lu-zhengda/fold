@@ -557,17 +557,20 @@ final class GlassChromeTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(card.minY, 16, "top inset \(scheme)")
                 XCTAssertLessThanOrEqual(card.maxX, size.width - 16, "trailing \(scheme) \(card.maxX)")
                 XCTAssertLessThanOrEqual(card.maxY, size.height - 16, "bottom \(scheme)")
+                let scale = preview.width / Metrics.panelWidth
                 let bands = previewBands(preview, on: card)
                 print("pinboard band \(scheme) \(Int(size.width)) left \(bands.left) right \(bands.right) top \(bands.top) bottom \(bands.bottom)")
                 XCTAssertEqual(bands.left, bands.right, accuracy: 1, "band horizontal \(scheme)")
                 XCTAssertEqual(bands.top, bands.bottom, accuracy: 1, "band vertical \(scheme)")
                 XCTAssertEqual(bands.left, bands.top, accuracy: 1, "band equal \(scheme)")
                 let pageNearCorner = try XCTUnwrap(pixel(shot, CGPoint(x: card.maxX + 4, y: card.maxY)), "corner page \(scheme)")
-                let diagonal = try XCTUnwrap(cornerBand(shot, card: card, preview: preview, page: pageNearCorner), "corner \(scheme)")
+                let diagonal = try XCTUnwrap(
+                    cornerBand(shot, card: card, preview: preview, page: pageNearCorner, visualRadius: PanelSurface.cornerRadius * scale),
+                    "corner \(scheme)"
+                )
                 print("pinboard corner \(scheme) \(Int(size.width)) diagonal \(String(format: "%.2f", diagonal)) band \(String(format: "%.2f", bands.left))")
                 XCTAssertEqual(diagonal, bands.left, accuracy: 1.5, "concentric \(scheme) \(size.width)")
                 XCTAssertGreaterThan(search.width, 40, "search \(scheme)")
-                let scale = preview.width / Metrics.panelWidth
                 XCTAssertGreaterThanOrEqual(scale, SettingsChrome.previewScaleFloor, "scale \(scheme) \(size.width)")
                 let page = try XCTUnwrap(pixel(shot, CGPoint(x: 300, y: 200)), "page \(scheme)")
                 let interior = preview.insetBy(dx: 28, dy: 28)
@@ -693,7 +696,7 @@ private func previewBands(_ preview: CGRect, on card: CGRect) -> PreviewBands {
     )
 }
 
-private func cornerBand(_ shot: Shot, card: CGRect, preview: CGRect, page: Ink) -> CGFloat? {
+private func cornerBand(_ shot: Shot, card: CGRect, preview: CGRect, page: Ink, visualRadius: CGFloat) -> CGFloat? {
     let corner = CGPoint(x: card.maxX, y: card.maxY)
     let unit = CGFloat(0.7071067811865476)
     func point(_ distance: CGFloat) -> CGPoint {
@@ -709,7 +712,6 @@ private func cornerBand(_ shot: Shot, card: CGRect, preview: CGRect, page: Ink) 
         distance += 0.5
     }
     guard let cardEdge, let band = pixel(shot, point(cardEdge + 2.5)) else { return nil }
-    let visualRadius = PanelSurface.cornerRadius * preview.width / Metrics.panelWidth
     let curveCenter = CGPoint(x: preview.maxX - visualRadius, y: preview.maxY - visualRadius)
     let glassPoint = CGPoint(
         x: curveCenter.x + unit * (visualRadius - 4),

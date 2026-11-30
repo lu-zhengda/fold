@@ -548,14 +548,24 @@ final class GlassChromeTests: XCTestCase {
                 let shot = try capture(view, size: size, scheme: scheme)
                 let later = try capture(view, size: size, scheme: scheme)
                 let list = try XCTUnwrap(frames.frames["pinboard-list"], "list \(scheme) \(size.width)")
+                let card = try XCTUnwrap(frames.frames["pinboard-card"], "card \(scheme) \(size.width)")
                 let preview = try XCTUnwrap(frames.frames["pinboard-preview"], "preview \(scheme) \(size.width)")
                 let search = try XCTUnwrap(frames.frames["search"], "search \(scheme) \(size.width)")
-                print("pinboard frames \(scheme) \(Int(size.width)) list \(list) preview \(preview) search \(search)")
-                XCTAssertEqual(preview.minY, list.minY, accuracy: 2, "top \(scheme) \(size.width)")
-                XCTAssertGreaterThanOrEqual(preview.minX, 16, "leading \(scheme)")
-                XCTAssertGreaterThanOrEqual(preview.minY, 16, "top inset \(scheme)")
-                XCTAssertLessThanOrEqual(preview.maxX, size.width - 16, "trailing \(scheme) \(preview.maxX)")
-                XCTAssertLessThanOrEqual(preview.maxY, size.height - 16, "bottom \(scheme)")
+                print("pinboard frames \(scheme) \(Int(size.width)) list \(list) card \(card) preview \(preview) search \(search)")
+                XCTAssertEqual(card.minY, list.minY, accuracy: 2, "card top \(scheme) \(size.width)")
+                XCTAssertGreaterThanOrEqual(card.minX, 16, "leading \(scheme)")
+                XCTAssertGreaterThanOrEqual(card.minY, 16, "top inset \(scheme)")
+                XCTAssertLessThanOrEqual(card.maxX, size.width - 16, "trailing \(scheme) \(card.maxX)")
+                XCTAssertLessThanOrEqual(card.maxY, size.height - 16, "bottom \(scheme)")
+                let bands = previewBands(preview, on: card)
+                print("pinboard band \(scheme) \(Int(size.width)) left \(bands.left) right \(bands.right) top \(bands.top) bottom \(bands.bottom)")
+                XCTAssertEqual(bands.left, bands.right, accuracy: 1, "band horizontal \(scheme)")
+                XCTAssertEqual(bands.top, bands.bottom, accuracy: 1, "band vertical \(scheme)")
+                XCTAssertEqual(bands.left, bands.top, accuracy: 1, "band equal \(scheme)")
+                let pageNearCorner = try XCTUnwrap(pixel(shot, CGPoint(x: card.maxX + 4, y: card.maxY)), "corner page \(scheme)")
+                let diagonal = try XCTUnwrap(cornerBand(shot, card: card, preview: preview, page: pageNearCorner), "corner \(scheme)")
+                print("pinboard corner \(scheme) \(Int(size.width)) diagonal \(String(format: "%.2f", diagonal)) band \(String(format: "%.2f", bands.left))")
+                XCTAssertEqual(diagonal, bands.left, accuracy: 1.5, "concentric \(scheme) \(size.width)")
                 XCTAssertGreaterThan(search.width, 40, "search \(scheme)")
                 let scale = preview.width / Metrics.panelWidth
                 XCTAssertGreaterThanOrEqual(scale, SettingsChrome.previewScaleFloor, "scale \(scheme) \(size.width)")
@@ -665,6 +675,55 @@ private struct PinboardProbe: View {
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
+}
+
+private struct PreviewBands {
+    var left: CGFloat
+    var right: CGFloat
+    var top: CGFloat
+    var bottom: CGFloat
+}
+
+private func previewBands(_ preview: CGRect, on card: CGRect) -> PreviewBands {
+    PreviewBands(
+        left: preview.minX - card.minX,
+        right: card.maxX - preview.maxX,
+        top: preview.minY - card.minY,
+        bottom: card.maxY - preview.maxY
+    )
+}
+
+private func cornerBand(_ shot: Shot, card: CGRect, preview: CGRect, page: Ink) -> CGFloat? {
+    let corner = CGPoint(x: card.maxX, y: card.maxY)
+    let unit = CGFloat(0.7071067811865476)
+    func point(_ distance: CGFloat) -> CGPoint {
+        CGPoint(x: corner.x - distance * unit, y: corner.y - distance * unit)
+    }
+    var cardEdge: CGFloat?
+    var distance: CGFloat = 0
+    while distance < 72 {
+        if let color = pixel(shot, point(distance)), channelDelta(color, page) > 20 {
+            cardEdge = distance
+            break
+        }
+        distance += 0.5
+    }
+    guard let cardEdge, let band = pixel(shot, point(cardEdge + 2.5)) else { return nil }
+    let visualRadius = PanelSurface.cornerRadius * preview.width / Metrics.panelWidth
+    let curveCenter = CGPoint(x: preview.maxX - visualRadius, y: preview.maxY - visualRadius)
+    let glassPoint = CGPoint(
+        x: curveCenter.x + unit * (visualRadius - 4),
+        y: curveCenter.y + unit * (visualRadius - 4)
+    )
+    guard let glass = pixel(shot, glassPoint) else { return nil }
+    distance = cardEdge + 2.5
+    while distance < cardEdge + 48 {
+        if let color = pixel(shot, point(distance)), channelDelta(color, glass) + 8 < channelDelta(color, band) {
+            return distance - cardEdge
+        }
+        distance += 0.5
+    }
+    return nil
 }
 
 private func panelRect(_ rect: CGRect, in preview: CGRect, scale: CGFloat) -> CGRect {

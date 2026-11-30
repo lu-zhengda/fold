@@ -99,12 +99,14 @@ enum SettingsChrome {
     static let margin: CGFloat = 16
     static let minHeight: CGFloat = 640
     static let previewScaleFloor: CGFloat = 0.8
-    static let wallpaperBleed: CGFloat = 8
+    static let cardMargin: CGFloat = 16
+    static var cardWidth: CGFloat { Metrics.panelWidth + cardMargin * 2 }
+    static var cardHeight: CGFloat { Metrics.panelHeight + cardMargin * 2 }
     static var previewOrigin: CGFloat {
         sidebar + divider + pagePadding + listWidth + columnSpacing
     }
     static var minWidth: CGFloat {
-        previewOrigin + Metrics.panelWidth * previewScaleFloor + wallpaperBleed + margin
+        (previewOrigin + cardWidth * previewScaleFloor + pagePadding).rounded(.up)
     }
 }
 
@@ -411,17 +413,18 @@ private struct PinboardPreview: View {
     var body: some View {
         GeometryReader { geo in
             let fit = min(
-                max(geo.size.width, 1) / Metrics.panelWidth,
-                max(geo.size.height, 1) / Metrics.panelHeight
+                max(geo.size.width, 1) / SettingsChrome.cardWidth,
+                max(geo.size.height, 1) / SettingsChrome.cardHeight
             )
             let scale = min(1, max(SettingsChrome.previewScaleFloor, fit))
-            let fitted = CGSize(width: Metrics.panelWidth * scale, height: Metrics.panelHeight * scale)
+            let margin = SettingsChrome.cardMargin * scale
+            let panel = CGSize(width: Metrics.panelWidth * scale, height: Metrics.panelHeight * scale)
+            let card = CGSize(width: panel.width + margin * 2, height: panel.height + margin * 2)
+            let radius = (PanelSurface.cornerRadius + SettingsChrome.cardMargin) * scale
             ZStack(alignment: .topLeading) {
-                PreviewWallpaper()
-                    .frame(
-                        width: fitted.width + SettingsChrome.wallpaperBleed,
-                        height: fitted.height + SettingsChrome.wallpaperBleed
-                    )
+                PreviewWallpaper(radius: radius)
+                    .frame(width: card.width, height: card.height)
+                    .reportFrame("pinboard-card", space: "settings-canvas")
                 HistorySplitView(
                     store: store,
                     canPaste: canPaste,
@@ -432,24 +435,25 @@ private struct PinboardPreview: View {
                 )
                 .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
                 .scaleEffect(scale, anchor: .topLeading)
-                .frame(width: fitted.width, height: fitted.height, alignment: .topLeading)
+                .frame(width: panel.width, height: panel.height, alignment: .topLeading)
                 .allowsHitTesting(false)
                 .focusable(false)
                 .accessibilityLabel("Panel preview")
                 .reportFrame("pinboard-preview", space: "settings-canvas")
+                .padding(margin)
             }
-            .frame(width: fitted.width, height: fitted.height, alignment: .topLeading)
+            .frame(width: card.width, height: card.height, alignment: .topLeading)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
 
 private struct PreviewWallpaper: View {
-    private static let radius: CGFloat = 34
+    var radius: CGFloat
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(LinearGradient(
                     stops: [
                         .init(color: Self.color(0.99, 0.70, 0.14), location: 0),
@@ -459,13 +463,13 @@ private struct PreviewWallpaper: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ))
-            RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(LinearGradient(
                     colors: [Self.color(0.98, 0.36, 0.18), Self.color(0.98, 0.36, 0.18).opacity(0)],
                     startPoint: .top,
                     endPoint: .center
                 ))
-            RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(EllipticalGradient(
                     colors: [Self.color(1.0, 0.58, 0.10), Self.color(1.0, 0.58, 0.10).opacity(0)],
                     center: .bottomLeading,
@@ -473,7 +477,7 @@ private struct PreviewWallpaper: View {
                     endRadiusFraction: 0.8
                 ))
         }
-        .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 
     private static func color(_ red: Double, _ green: Double, _ blue: Double) -> Color {

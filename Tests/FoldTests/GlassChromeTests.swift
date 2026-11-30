@@ -427,7 +427,7 @@ final class GlassChromeTests: XCTestCase {
                 initialPage: .pinboards
             )
             .frame(width: 1100, height: 720)
-            let shot = try captureWindow(view, size: CGSize(width: 1100, height: 720), scheme: scheme, note: "settings preview")
+            let shot = try capture(view, size: CGSize(width: 1100, height: 720), scheme: scheme)
             XCTAssertGreaterThan(shot.rep.pixelsWide, 1000, "\(scheme)")
             XCTAssertGreaterThan(shot.rep.pixelsHigh, 600, "\(scheme)")
             let chrome = try XCTUnwrap(pixel(shot, CGPoint(x: 40, y: 40)), "\(scheme)")
@@ -531,9 +531,9 @@ final class GlassChromeTests: XCTestCase {
                 let settings = FoldSettings()
                 let view = pinboardProbe(settings: settings, store: made.store, frames: frames, size: size)
                 let mode = scheme == .dark ? "dark" : "light"
-                let shots = try captureWindowTwice(view, size: size, scheme: scheme, note: "pinboard \(Int(size.width)) \(mode)")
-                let shot = shots.first
-                let later = shots.later
+                layoutWindow(view, size: size, scheme: scheme, note: "pinboard frames \(Int(size.width)) \(mode)")
+                let shot = try capture(view, size: size, scheme: scheme)
+                let later = try capture(view, size: size, scheme: scheme)
                 let list = try XCTUnwrap(frames.frames["pinboard-list"], "list \(scheme) \(size.width)")
                 let preview = try XCTUnwrap(frames.frames["pinboard-preview"], "preview \(scheme) \(size.width)")
                 let search = try XCTUnwrap(frames.frames["search"], "search \(scheme) \(size.width)")
@@ -899,6 +899,15 @@ private func capture<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, scal
         let rep = try XCTUnwrap(image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) })
         let width = CGFloat(max(rep.pixelsWide, 1))
         return Shot(rep: rep, scale: width / size.width, flipY: blueAtBottom(rep), size: size)
+    }
+}
+
+@MainActor
+private func layoutWindow<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, note: String) {
+    withinGlassLimit(note: note) {
+        let host = HiddenGlassWindow(root: markedWindowRoot(view, size: size, scheme: scheme), size: size)
+        defer { host.close() }
+        host.layoutExplicitly(scheme: scheme)
     }
 }
 

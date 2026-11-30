@@ -149,7 +149,8 @@ struct ClipCard: View {
 enum AppIcon {
     @MainActor static func image(for bundleID: String?) -> NSImage? {
         guard let bundleID, !bundleID.isEmpty else { return nil }
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+           Bundle(url: url)?.bundleIdentifier == bundleID {
             return rasterized(NSWorkspace.shared.icon(forFile: url.path))
         }
         if let icon = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.icon {
@@ -172,11 +173,15 @@ struct SourceIcon: View {
     var bundleID: String?
 
     var body: some View {
-        if let image = AppIcon.image(for: bundleID) {
-            Image(nsImage: image)
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
+        Group {
+            if let image = AppIcon.image(for: bundleID) {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+            } else {
+                Color.clear
+            }
         }
     }
 }

@@ -511,7 +511,7 @@ final class GlassChromeTests: XCTestCase {
             size: CGSize(width: Metrics.panelWidth, height: Metrics.panelHeight)
         )
         defer { focusHost.close() }
-        try withinGlassLimit(note: "preview focus") {
+        withinGlassLimit(note: "preview focus") {
             focusHost.layoutExplicitly()
         }
         let field = try XCTUnwrap(textField(named: "Search", in: focusHost.window.contentView), "search field")

@@ -1,6 +1,15 @@
 import AppKit
 import SwiftUI
 
+final class ShelfSearchTextField: NSTextField {
+    var allowsKeyFocus = true
+
+    override func becomeFirstResponder() -> Bool {
+        guard allowsKeyFocus else { return false }
+        return super.becomeFirstResponder()
+    }
+}
+
 enum ShelfKeyboard {
     static func restoreAfterBoardCreation(in window: NSWindow?) {
         guard let window else { return }
@@ -22,12 +31,13 @@ enum ShelfKeyboard {
 struct ShelfSearchField: NSViewRepresentable {
     @Binding var query: String
     let focusRequest: Int
+    var allowsKeyFocus = true
     let submit: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+    func makeNSView(context: Context) -> ShelfSearchTextField {
+        let field = ShelfSearchTextField()
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
@@ -39,14 +49,24 @@ struct ShelfSearchField: NSViewRepresentable {
         field.cell?.isScrollable = true
         field.delegate = context.coordinator
         field.setAccessibilityLabel("Search")
+        field.allowsKeyFocus = allowsKeyFocus
+        field.refusesFirstResponder = !allowsKeyFocus
         return field
     }
 
-    func updateNSView(_ field: NSTextField, context: Context) {
+    func updateNSView(_ field: ShelfSearchTextField, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
         applyInk(field)
         if field.stringValue != query { field.stringValue = query }
+        field.allowsKeyFocus = allowsKeyFocus
+        guard allowsKeyFocus else {
+            field.refusesFirstResponder = true
+            if let window = field.window, window.firstResponder === field || field.currentEditor() != nil {
+                window.makeFirstResponder(nil)
+            }
+            return
+        }
         guard coordinator.lastFocusRequest != focusRequest else { return }
         coordinator.lastFocusRequest = focusRequest
         field.refusesFirstResponder = false

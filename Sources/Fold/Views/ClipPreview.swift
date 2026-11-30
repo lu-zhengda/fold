@@ -146,14 +146,41 @@ struct ClipCard: View {
     }
 }
 
+enum AppIcon {
+    static func image(for bundleID: String?) -> NSImage? {
+        guard let bundleID, !bundleID.isEmpty else { return nil }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            return rasterized(NSWorkspace.shared.icon(forFile: url.path))
+        }
+        if let icon = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.icon {
+            return rasterized(icon)
+        }
+        return nil
+    }
+
+    private static func rasterized(_ icon: NSImage) -> NSImage {
+        let side: CGFloat = 64
+        let size = NSSize(width: side, height: side)
+        let drawn = NSImage(size: size, flipped: false) { rect in
+            icon.draw(in: rect)
+            return true
+        }
+        guard let tiff = drawn.tiffRepresentation, let flat = NSImage(data: tiff) else { return drawn }
+        flat.size = size
+        flat.isTemplate = false
+        return flat
+    }
+}
+
 struct SourceIcon: View {
     var bundleID: String?
 
     var body: some View {
-        if let bundleID, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
-        } else {
-            Image(systemName: "app").resizable().scaledToFit().foregroundStyle(GlassInk.readable)
+        if let image = AppIcon.image(for: bundleID) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
         }
     }
 }

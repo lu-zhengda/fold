@@ -431,7 +431,7 @@ final class GlassChromeTests: XCTestCase {
             XCTAssertGreaterThan(shot.rep.pixelsWide, 1000, "\(scheme)")
             XCTAssertGreaterThan(shot.rep.pixelsHigh, 600, "\(scheme)")
             let chrome = try XCTUnwrap(pixel(shot, CGPoint(x: 40, y: 40)), "\(scheme)")
-            let preview = try XCTUnwrap(pixel(shot, CGPoint(x: 820, y: 360)), "\(scheme)")
+            let preview = try XCTUnwrap(pixel(shot, CGPoint(x: 640, y: 120)), "\(scheme)")
             XCTAssertGreaterThan(channelDelta(chrome, preview), 4, "\(scheme)")
         }
     }
@@ -466,6 +466,217 @@ final class GlassChromeTests: XCTestCase {
         settle()
         XCTAssertEqual(NSApp.activationPolicy(), .accessory)
     }
+
+    @MainActor
+    func testFooterIconHasContentForFinder() throws {
+        let source = try viewSource("ClipPreview.swift")
+        XCTAssertTrue(source.contains("urlForApplication(withBundleIdentifier:"))
+        XCTAssertTrue(source.contains("icon(forFile:"))
+        XCTAssertTrue(source.contains("runningApplications(withBundleIdentifier:"))
+        XCTAssertFalse(source.contains("systemName: \"app\""))
+        let shot = try capture(
+            FooterProbe(bundleID: "com.apple.finder", title: "Image", meta: "Finder · 1440 × 900 · 1s ago"),
+            size: FooterLayout.canvas,
+            scheme: .light
+        )
+        let ground = try XCTUnwrap(pixel(shot, FooterLayout.ground))
+        let reading = iconReading(shot, in: FooterLayout.icon.insetBy(dx: 5, dy: 5), against: ground)
+        print("finder icon interior spread \(String(format: "%.2f", reading.spread)) filled \(reading.filled)")
+        XCTAssertGreaterThan(reading.spread, 0.08, "finder icon interior is uniform")
+        XCTAssertGreaterThan(reading.filled, 6, "finder icon is only an edge")
+    }
+
+    @MainActor
+    func testFooterIconIsBlankForAnUnknownBundle() throws {
+        let shot = try capture(
+            FooterProbe(bundleID: "zz.fold.missing.source", title: "Image", meta: "Preview · 1s ago"),
+            size: FooterLayout.canvas,
+            scheme: .light
+        )
+        let ground = try XCTUnwrap(pixel(shot, FooterLayout.ground))
+        let slot = iconReading(shot, in: FooterLayout.icon, against: ground)
+        XCTAssertEqual(slot.filled, 0, "unknown bundle draws a placeholder")
+        let title = iconReading(shot, in: FooterLayout.title, against: ground)
+        XCTAssertGreaterThan(title.filled, 8, "footer label did not lay out")
+    }
+
+    @MainActor
+    func testPinboardPreviewIsGlassAlignedAndUnfocused() throws {
+        let pinned = sampleClip(preview: "Pinned note", boards: [Board.favorites.id])
+        let loose = sampleClip(preview: "Loose note")
+        let sizes = [CGSize(width: 1420, height: 740), CGSize(width: 960, height: 640)]
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            for size in sizes {
+                let made = try makeStore(clips: [loose, pinned])
+                defer { cleanup(made.folder) }
+                made.store.boardID = Board.favorites.id
+                let frames = FrameStore()
+                let settings = FoldSettings()
+                let view = pinboardProbe(settings: settings, store: made.store, frames: frames, size: size)
+                let host = HiddenGlassWindow(root: view, size: size)
+                defer { host.close() }
+                host.settle()
+                host.settle()
+                let list = try XCTUnwrap(frames.frames["pinboard-list"], "list \(scheme) \(size.width)")
+                let preview = try XCTUnwrap(frames.frames["pinboard-preview"], "preview \(scheme) \(size.width)")
+                let search = try XCTUnwrap(frames.frames["search"], "search \(scheme) \(size.width)")
+                print("pinboard frames \(scheme) \(Int(size.width)) list \(list) preview \(preview) search \(search)")
+                XCTAssertEqual(preview.minY, list.minY, accuracy: 2, "top \(scheme) \(size.width)")
+                XCTAssertGreaterThanOrEqual(preview.minX, 16, "leading \(scheme)")
+                XCTAssertGreaterThanOrEqual(preview.minY, 16, "top inset \(scheme)")
+                XCTAssertLessThanOrEqual(preview.maxX, size.width - 16, "trailing \(scheme) \(preview.maxX)")
+                XCTAssertLessThanOrEqual(preview.maxY, size.height - 16, "bottom \(scheme)")
+                XCTAssertGreaterThan(search.width, 40, "search \(scheme)")
+                let field = try XCTUnwrap(textField(named: "Search", in: host.window.contentView), "search field \(scheme)")
+                XCTAssertTrue(field.refusesFirstResponder, "search accepts focus \(scheme)")
+                host.window.makeFirstResponder(field)
+                XCTAssertNil(field.currentEditor(), "search is editing \(scheme)")
+                XCTAssertFalse(host.window.firstResponder === field, "search is first responder \(scheme)")
+                let shot = try capture(view, size: size, scheme: scheme)
+                pump(0.35)
+                let later = try capture(view, size: size, scheme: scheme)
+                let backdrop = try XCTUnwrap(pixel(shot, CGPoint(x: size.width - 12, y: 12)), "backdrop \(scheme)")
+                let scale = preview.width / Metrics.panelWidth
+                let glassPoint = CGPoint(x: preview.minX + 6 * scale, y: preview.minY + 90 * scale)
+                let glass = try XCTUnwrap(pixel(shot, glassPoint), "glass \(scheme)")
+                print("pinboard glass \(scheme) \(Int(size.width)) \(String(format: "%.2f %.2f %.2f", glass.red, glass.green, glass.blue)) backdrop \(String(format: "%.2f %.2f %.2f", backdrop.red, backdrop.green, backdrop.blue))")
+                XCTAssertGreaterThan(channelDelta(glass, backdrop), 10, "glass did not draw \(scheme)")
+                XCTAssertGreaterThan(glass.red - glass.blue, 0.08, "flat fill \(scheme)")
+                XCTAssertGreaterThan(channelDelta(glass, Ink.white), 8, "flat white \(scheme)")
+                let searchRect = CGRect(
+                    x: preview.minX + search.minX * scale,
+                    y: preview.minY + search.minY * scale,
+                    width: max(search.width * scale, 1),
+                    height: max(search.height * scale, 1)
+                )
+                XCTAssertFalse(hasCaret(shot, in: searchRect), "caret \(scheme) \(size.width)")
+                XCTAssertFalse(hasCaret(later, in: searchRect), "caret later \(scheme) \(size.width)")
+                XCTAssertFalse(hasFocusRing(shot, around: searchRect), "focus ring \(scheme) \(size.width)")
+                XCTAssertFalse(hasFocusRing(later, around: searchRect), "focus ring later \(scheme) \(size.width)")
+            }
+        }
+    }
+}
+
+private enum FooterLayout {
+    static let canvas = CGSize(width: 320, height: 56)
+    static let ground = CGPoint(x: 2, y: 48)
+    static let icon = CGRect(x: 8, y: 17, width: 22, height: 22)
+    static let title = CGRect(x: 38, y: 12, width: 160, height: 16)
+}
+
+private struct FooterProbe: View {
+    var bundleID: String?
+    var title: String
+    var meta: String
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color(.sRGB, red: 0.96, green: 0.96, blue: 0.96)
+            Color.blue.frame(width: 6, height: 6)
+            HStack(alignment: .center, spacing: Metrics.labelGap) {
+                SourceIcon(bundleID: bundleID)
+                    .frame(width: 22, height: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    WordFitText(text: title, emphasized: true)
+                    WordFitText(text: meta, size: 11)
+                        .foregroundStyle(GlassInk.readable)
+                }
+            }
+            .padding(.leading, 8)
+            .frame(width: FooterLayout.canvas.width, height: FooterLayout.canvas.height, alignment: .leading)
+        }
+        .frame(width: FooterLayout.canvas.width, height: FooterLayout.canvas.height, alignment: .topLeading)
+    }
+}
+
+private struct IconReading {
+    var spread: CGFloat
+    var filled: Int
+}
+
+private func iconReading(_ shot: Shot, in rect: CGRect, against ground: Ink) -> IconReading {
+    var minLum = CGFloat(1)
+    var maxLum = CGFloat(0)
+    var filled = 0
+    var y = rect.minY
+    while y < rect.maxY {
+        var x = rect.minX
+        while x < rect.maxX {
+            if let color = pixel(shot, CGPoint(x: x, y: y)) {
+                let lum = luminance(color)
+                minLum = min(minLum, lum)
+                maxLum = max(maxLum, lum)
+                if channelDelta(color, ground) > 18 { filled += 1 }
+            }
+            x += 2
+        }
+        y += 2
+    }
+    return IconReading(spread: max(maxLum - minLum, 0), filled: filled)
+}
+
+private func pinboardProbe(settings: FoldSettings, store: ShelfStore, frames: FrameStore, size: CGSize) -> some View {
+    ZStack(alignment: .topLeading) {
+        Color(.sRGB, red: 1, green: 0.93, blue: 0.1, opacity: 1)
+        FoldSettingsView(settings: settings, store: store, frameStore: frames, initialPage: .pinboards)
+            .frame(width: size.width, height: size.height)
+    }
+    .overlay(alignment: .topLeading) {
+        Color.blue.frame(width: 8, height: 8)
+    }
+    .frame(width: size.width, height: size.height, alignment: .topLeading)
+}
+
+private func textField(named label: String, in view: NSView?) -> NSTextField? {
+    guard let view else { return nil }
+    if let field = view as? NSTextField, field.accessibilityLabel() == label { return field }
+    for child in view.subviews {
+        if let found = textField(named: label, in: child) { return found }
+    }
+    return nil
+}
+
+private func hasCaret(_ shot: Shot, in rect: CGRect) -> Bool {
+    guard let ground = pixel(shot, CGPoint(x: rect.midX, y: rect.minY + 2)) else { return false }
+    var x = rect.minX + 1
+    while x < rect.maxX - 1 {
+        var run = 0
+        var y = rect.minY
+        while y < rect.maxY {
+            let current = pixel(shot, CGPoint(x: x, y: y))
+            let left = pixel(shot, CGPoint(x: x - 2, y: y))
+            let right = pixel(shot, CGPoint(x: x + 2, y: y))
+            let inked = current.map { channelDelta($0, ground) > 80 } ?? false
+            let isolated = (left.map { channelDelta($0, ground) < 30 } ?? true) && (right.map { channelDelta($0, ground) < 30 } ?? true)
+            if inked && isolated {
+                run += 1
+                if run >= 12 { return true }
+            } else {
+                run = 0
+            }
+            y += 1
+        }
+        x += 1
+    }
+    return false
+}
+
+private func hasFocusRing(_ shot: Shot, around rect: CGRect) -> Bool {
+    let outer = rect.insetBy(dx: -4, dy: -4)
+    let inner = rect.insetBy(dx: 2, dy: 2)
+    var y = outer.minY
+    while y < outer.maxY {
+        var x = outer.minX
+        while x < outer.maxX {
+            if !inner.contains(CGPoint(x: x, y: y)), let color = pixel(shot, CGPoint(x: x, y: y)), color.blue > 0.55, color.red < 0.25, color.green < 0.55 {
+                return true
+            }
+            x += 2
+        }
+        y += 2
+    }
+    return false
 }
 
 private struct CornerProbe: View {

@@ -120,6 +120,7 @@ struct FoldSettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(minWidth: 960, minHeight: 640)
+        .coordinateSpace(name: "settings-canvas")
         .onAppear {
             settings.refreshLoginStatus()
             axTrusted = AXIsProcessTrusted()
@@ -272,54 +273,51 @@ struct FoldSettingsView: View {
     }
 
     private var pinboards: some View {
-        HStack(alignment: .top, spacing: 24) {
-            VStack(alignment: .leading, spacing: 12) {
-                card {
-                    if store.history.boards.isEmpty {
-                        labeledRow(symbol: "pin", title: "Pinboards") { EmptyView() }
-                    } else {
-                        ForEach(Array(store.history.boards.enumerated()), id: \.element.id) { index, board in
-                            if index > 0 { hairline }
-                            Button { selectedBoardID = board.id } label: {
-                                labeledRow(symbol: board.id == Board.favorites.id ? "star" : "pin", title: board.name) {
-                                    Text("\(store.history.clips.filter { $0.boards.contains(board.id) }.count)")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(GlassInk.readable)
+        GeometryReader { geo in
+            HStack(alignment: .top, spacing: 24) {
+                VStack(alignment: .leading, spacing: 12) {
+                    card {
+                        if store.history.boards.isEmpty {
+                            labeledRow(symbol: "pin", title: "Pinboards") { EmptyView() }
+                        } else {
+                            ForEach(Array(store.history.boards.enumerated()), id: \.element.id) { index, board in
+                                if index > 0 { hairline }
+                                Button { selectedBoardID = board.id } label: {
+                                    labeledRow(symbol: board.id == Board.favorites.id ? "star" : "pin", title: board.name) {
+                                        Text("\(store.history.clips.filter { $0.boards.contains(board.id) }.count)")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(GlassInk.readable)
+                                    }
                                 }
+                                .buttonStyle(.plain)
+                                .background { if selectedBoardID == board.id { Rectangle().fill(Color.primary.opacity(0.06)) } }
+                                .accessibilityAddTraits(selectedBoardID == board.id ? .isSelected : [])
                             }
-                            .buttonStyle(.plain)
-                            .background { if selectedBoardID == board.id { Rectangle().fill(Color.primary.opacity(0.06)) } }
-                            .accessibilityAddTraits(selectedBoardID == board.id ? .isSelected : [])
                         }
                     }
-                }
-                HStack(spacing: 4) {
-                    HeaderIcon(symbol: "plus", tint: nil, label: "New Pinboard") {
-                        boardName = ""
-                        creatingBoard = true
+                    HStack(spacing: 4) {
+                        HeaderIcon(symbol: "plus", tint: nil, label: "New Pinboard") {
+                            boardName = ""
+                            creatingBoard = true
+                        }
+                        .popover(isPresented: $creatingBoard, arrowEdge: .bottom) { newBoardForm }
+                        HeaderIcon(symbol: "minus", tint: nil, label: "Remove Pinboard") { confirmRemove = true }
+                            .disabled(selectedBoardID == nil || selectedBoardID == Board.favorites.id)
                     }
-                    .popover(isPresented: $creatingBoard, arrowEdge: .bottom) { newBoardForm }
-                    HeaderIcon(symbol: "minus", tint: nil, label: "Remove Pinboard") { confirmRemove = true }
-                        .disabled(selectedBoardID == nil || selectedBoardID == Board.favorites.id)
                 }
-            }
-            .frame(width: 280)
-            ScrollView([.horizontal, .vertical]) {
-                HistorySplitView(
+                .frame(width: 280, alignment: .topLeading)
+                .reportFrame("pinboard-list", space: "settings-canvas")
+                PinboardPreview(
                     store: store,
                     canPaste: { automaticInsertion && axTrusted },
-                    interactive: false,
-                    usesBoardOverride: true,
-                    boardOverride: selectedBoardID,
+                    boardID: selectedBoardID,
                     frameStore: frameStore
                 )
-                .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
-                .allowsHitTesting(false)
-                .accessibilityLabel("Panel preview")
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(24)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
-        .padding(24)
         .alert("Remove this pinboard?", isPresented: $confirmRemove) {
             Button("Cancel", role: .cancel) {}
             Button("Remove pinboard", role: .destructive) {
@@ -386,5 +384,33 @@ struct FoldSettingsView: View {
 
     private var hairline: some View {
         Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1).padding(.leading, 44)
+    }
+}
+
+private struct PinboardPreview: View {
+    @ObservedObject var store: ShelfStore
+    var canPaste: () -> Bool
+    var boardID: UUID?
+    var frameStore: FrameStore?
+
+    var body: some View {
+        GeometryReader { geo in
+            let scale = min(1, min(max(geo.size.width, 1) / Metrics.panelWidth, max(geo.size.height, 1) / Metrics.panelHeight))
+            HistorySplitView(
+                store: store,
+                canPaste: canPaste,
+                interactive: false,
+                usesBoardOverride: true,
+                boardOverride: boardID,
+                frameStore: frameStore
+            )
+            .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
+            .scaleEffect(scale, anchor: .topLeading)
+            .frame(width: Metrics.panelWidth * scale, height: Metrics.panelHeight * scale, alignment: .topLeading)
+            .allowsHitTesting(false)
+            .focusable(false)
+            .accessibilityLabel("Panel preview")
+            .reportFrame("pinboard-preview", space: "settings-canvas")
+        }
     }
 }

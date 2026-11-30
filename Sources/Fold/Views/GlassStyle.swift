@@ -175,10 +175,10 @@ final class FrameStore {
 }
 
 extension View {
-    func reportFrame(_ name: String) -> some View {
+    func reportFrame(_ name: String, space: String = "fold-canvas") -> some View {
         background {
             GeometryReader { geo in
-                Color.clear.preference(key: FramePreference.self, value: [name: geo.frame(in: .named("fold-canvas"))])
+                Color.clear.preference(key: FramePreference.self, value: [name: geo.frame(in: .named(space))])
             }
         }
     }

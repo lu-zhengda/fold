@@ -264,7 +264,7 @@ struct HistorySplitView: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(GlassInk.readable)
                 .accessibilityHidden(true)
-            ShelfSearchField(query: $store.query, focusRequest: store.searchFocusRequest) {
+            ShelfSearchField(query: $store.query, focusRequest: store.searchFocusRequest, allowsKeyFocus: interactive) {
                 if let clip = selectedClip { use(clip) }
             }
             if !store.query.isEmpty {

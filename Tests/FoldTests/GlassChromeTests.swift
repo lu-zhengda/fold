@@ -513,6 +513,8 @@ final class GlassChromeTests: XCTestCase {
         defer { focusHost.close() }
         withinGlassLimit(note: "preview focus") {
             focusHost.layoutExplicitly()
+            RunLoop.current.run(mode: .common, before: Date().addingTimeInterval(0.05))
+            focusHost.layoutExplicitly()
         }
         let field = try XCTUnwrap(textField(named: "Search", in: focusHost.window.contentView), "search field")
         XCTAssertTrue(field.refusesFirstResponder, "search accepts the key loop")
@@ -947,24 +949,37 @@ private func withinGlassLimit<T>(_ seconds: TimeInterval = 20, note: String, _ b
     return try body()
 }
 
+private final class GlassFlag {
+    let lock = NSLock()
+    var finished = false
+}
+
 private final class GlassDeadline {
-    private var timer: DispatchSourceTimer?
+    private let flag = GlassFlag()
 
     init(_ seconds: TimeInterval, note: String) {
-        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
-        timer.schedule(deadline: .now() + seconds)
-        timer.setEventHandler {
+        let flag = flag
+        Thread.detachNewThread {
+            let step = 0.1
+            var waited = 0.0
+            while waited < seconds {
+                flag.lock.lock()
+                let stop = flag.finished
+                flag.lock.unlock()
+                if stop { return }
+                Thread.sleep(forTimeInterval: step)
+                waited += step
+            }
             fputs("glass render exceeded \(Int(seconds))s \(note)\n", stderr)
             fflush(stderr)
             _exit(71)
         }
-        timer.resume()
-        self.timer = timer
     }
 
     func end() {
-        timer?.cancel()
-        timer = nil
+        flag.lock.lock()
+        flag.finished = true
+        flag.lock.unlock()
     }
 }
 
@@ -1303,8 +1318,6 @@ private final class HiddenGlassWindow {
             window.appearance = appearance
             host.view.appearance = appearance
         }
-        host.view.layoutSubtreeIfNeeded()
-        RunLoop.current.run(mode: .common, before: Date().addingTimeInterval(0.05))
         host.view.layoutSubtreeIfNeeded()
     }
 

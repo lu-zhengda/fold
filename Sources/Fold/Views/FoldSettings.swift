@@ -452,25 +452,25 @@ private struct PreviewWallpaper: View {
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                 .fill(LinearGradient(
                     stops: [
-                        .init(color: Self.color(0.98, 0.55, 0.16), location: 0),
-                        .init(color: Self.color(0.94, 0.30, 0.24), location: 0.52),
-                        .init(color: Self.color(0.62, 0.78, 0.22), location: 1)
+                        .init(color: Self.color(0.99, 0.70, 0.14), location: 0),
+                        .init(color: Self.color(0.92, 0.20, 0.16), location: 0.55),
+                        .init(color: Self.color(0.84, 0.22, 0.48), location: 1)
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ))
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                 .fill(LinearGradient(
-                    colors: [Self.color(0.96, 0.42, 0.30), Self.color(0.96, 0.42, 0.30).opacity(0)],
+                    colors: [Self.color(0.98, 0.36, 0.18), Self.color(0.98, 0.36, 0.18).opacity(0)],
                     startPoint: .top,
                     endPoint: .center
                 ))
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                 .fill(EllipticalGradient(
-                    colors: [Self.color(0.99, 0.74, 0.22), Self.color(0.99, 0.74, 0.22).opacity(0)],
+                    colors: [Self.color(1.0, 0.58, 0.10), Self.color(1.0, 0.58, 0.10).opacity(0)],
                     center: .bottomLeading,
                     startRadiusFraction: 0,
-                    endRadiusFraction: 0.75
+                    endRadiusFraction: 0.8
                 ))
         }
         .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))

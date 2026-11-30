@@ -565,14 +565,12 @@ final class GlassChromeTests: XCTestCase {
                 print("pinboard glass \(scheme) \(Int(size.width)) scale \(String(format: "%.3f", scale)) std \(String(format: "%.1f", spread.std)) mean \(rgb255(spread.mean)) page \(rgb255(page))")
                 XCTAssertGreaterThan(spread.std, 10, "flat glass \(scheme) \(size.width)")
                 XCTAssertGreaterThan(channelDelta(spread.mean, page), 20, "glass matches the window \(scheme) \(size.width)")
-                let chip = try XCTUnwrap(frames.frames["chip.history.label"], "chip \(scheme)")
-                let chipRect = panelRect(chip, in: preview, scale: scale)
-                let chipContrast = glyphContrast(shot, in: chipRect)
                 let title = try XCTUnwrap(frames.frames["card-title"], "title \(scheme)")
-                let titleRect = panelRect(title, in: preview, scale: scale)
-                let titleContrast = glyphContrast(shot, in: titleRect)
-                print("pinboard text \(scheme) \(Int(size.width)) chip \(String(format: "%.2f", chipContrast)) \(chipRect) title \(String(format: "%.2f", titleContrast)) \(titleRect)")
-                XCTAssertGreaterThanOrEqual(min(chipContrast, titleContrast), 4.5, "preview text \(scheme) \(size.width)")
+                let titleContrast = glyphContrast(shot, in: panelRect(title, in: preview, scale: scale))
+                let meta = try XCTUnwrap(frames.frames["card-meta"], "meta \(scheme)")
+                let metaContrast = glyphContrast(shot, in: panelRect(meta, in: preview, scale: scale))
+                print("pinboard text \(scheme) \(Int(size.width)) title \(String(format: "%.2f", titleContrast)) meta \(String(format: "%.2f", metaContrast))")
+                XCTAssertGreaterThanOrEqual(min(titleContrast, metaContrast), 4.5, "preview text \(scheme) \(size.width)")
                 let searchRect = CGRect(
                     x: preview.minX + search.minX * scale,
                     y: preview.minY + search.minY * scale,

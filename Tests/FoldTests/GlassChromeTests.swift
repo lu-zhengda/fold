@@ -567,13 +567,11 @@ final class GlassChromeTests: XCTestCase {
                 XCTAssertGreaterThan(channelDelta(spread.mean, page), 20, "glass matches the window \(scheme) \(size.width)")
                 let chip = try XCTUnwrap(frames.frames["chip.history.label"], "chip \(scheme)")
                 let chipRect = panelRect(chip, in: preview, scale: scale)
-                let chipGround = try XCTUnwrap(pixel(shot, CGPoint(x: chipRect.midX, y: chipRect.minY - 5)), "chip ground \(scheme)")
-                let chipContrast = maxContrast(shot, in: chipRect, against: chipGround)
+                let chipContrast = glyphContrast(shot, in: chipRect)
                 let title = try XCTUnwrap(frames.frames["card-title"], "title \(scheme)")
                 let titleRect = panelRect(title, in: preview, scale: scale)
-                let titleGround = try XCTUnwrap(pixel(shot, CGPoint(x: titleRect.maxX - 4, y: titleRect.midY)), "title ground \(scheme)")
-                let titleContrast = maxContrast(shot, in: titleRect, against: titleGround)
-                print("pinboard text \(scheme) \(Int(size.width)) chip \(String(format: "%.2f", chipContrast)) title \(String(format: "%.2f", titleContrast))")
+                let titleContrast = glyphContrast(shot, in: titleRect)
+                print("pinboard text \(scheme) \(Int(size.width)) chip \(String(format: "%.2f", chipContrast)) \(chipRect) title \(String(format: "%.2f", titleContrast)) \(titleRect)")
                 XCTAssertGreaterThanOrEqual(min(chipContrast, titleContrast), 4.5, "preview text \(scheme) \(size.width)")
                 let searchRect = CGRect(
                     x: preview.minX + search.minX * scale,
@@ -678,6 +676,29 @@ private func panelRect(_ rect: CGRect, in preview: CGRect, scale: CGFloat) -> CG
         width: max(rect.width * scale, 1),
         height: max(rect.height * scale, 1)
     )
+}
+
+private func glyphContrast(_ shot: Shot, in rect: CGRect) -> CGFloat {
+    let area = rect.insetBy(dx: -8, dy: -8)
+    var samples: [(Ink, CGFloat)] = []
+    var y = area.minY
+    while y < area.maxY {
+        var x = area.minX
+        while x < area.maxX {
+            if let color = pixel(shot, CGPoint(x: x, y: y)) {
+                samples.append((color, relativeLuminance(color)))
+            }
+            x += 1
+        }
+        y += 1
+    }
+    guard samples.count > 4 else { return 0 }
+    let ordered = samples.sorted { $0.1 < $1.1 }
+    let median = ordered[ordered.count / 2]
+    let darkest = ordered[0]
+    let lightest = ordered[ordered.count - 1]
+    let ink = abs(darkest.1 - median.1) >= abs(lightest.1 - median.1) ? darkest.0 : lightest.0
+    return contrast(ink, median.0)
 }
 
 private func rgb255(_ color: Ink) -> String {

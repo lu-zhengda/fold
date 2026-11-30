@@ -452,22 +452,22 @@ private struct PreviewWallpaper: View {
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                 .fill(LinearGradient(
                     stops: [
-                        .init(color: Self.color(0.36, 0.64, 0.96), location: 0),
-                        .init(color: Self.color(0.98, 0.64, 0.42), location: 0.48),
-                        .init(color: Self.color(0.42, 0.78, 0.60), location: 1)
+                        .init(color: Self.color(0.98, 0.55, 0.16), location: 0),
+                        .init(color: Self.color(0.94, 0.30, 0.24), location: 0.52),
+                        .init(color: Self.color(0.62, 0.78, 0.22), location: 1)
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ))
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                 .fill(LinearGradient(
-                    colors: [Self.color(0.92, 0.46, 0.70), Self.color(0.92, 0.46, 0.70).opacity(0)],
+                    colors: [Self.color(0.96, 0.42, 0.30), Self.color(0.96, 0.42, 0.30).opacity(0)],
                     startPoint: .top,
                     endPoint: .center
                 ))
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                 .fill(EllipticalGradient(
-                    colors: [Self.color(0.98, 0.84, 0.40), Self.color(0.98, 0.84, 0.40).opacity(0)],
+                    colors: [Self.color(0.99, 0.74, 0.22), Self.color(0.99, 0.74, 0.22).opacity(0)],
                     center: .bottomLeading,
                     startRadiusFraction: 0,
                     endRadiusFraction: 0.75

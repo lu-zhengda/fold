@@ -273,51 +273,48 @@ struct FoldSettingsView: View {
     }
 
     private var pinboards: some View {
-        GeometryReader { geo in
-            HStack(alignment: .top, spacing: 24) {
-                VStack(alignment: .leading, spacing: 12) {
-                    card {
-                        if store.history.boards.isEmpty {
-                            labeledRow(symbol: "pin", title: "Pinboards") { EmptyView() }
-                        } else {
-                            ForEach(Array(store.history.boards.enumerated()), id: \.element.id) { index, board in
-                                if index > 0 { hairline }
-                                Button { selectedBoardID = board.id } label: {
-                                    labeledRow(symbol: board.id == Board.favorites.id ? "star" : "pin", title: board.name) {
-                                        Text("\(store.history.clips.filter { $0.boards.contains(board.id) }.count)")
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(GlassInk.readable)
-                                    }
+        HStack(alignment: .top, spacing: 24) {
+            VStack(alignment: .leading, spacing: 12) {
+                card {
+                    if store.history.boards.isEmpty {
+                        labeledRow(symbol: "pin", title: "Pinboards") { EmptyView() }
+                    } else {
+                        ForEach(Array(store.history.boards.enumerated()), id: \.element.id) { index, board in
+                            if index > 0 { hairline }
+                            Button { selectedBoardID = board.id } label: {
+                                labeledRow(symbol: board.id == Board.favorites.id ? "star" : "pin", title: board.name) {
+                                    Text("\(store.history.clips.filter { $0.boards.contains(board.id) }.count)")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(GlassInk.readable)
                                 }
-                                .buttonStyle(.plain)
-                                .background { if selectedBoardID == board.id { Rectangle().fill(Color.primary.opacity(0.06)) } }
-                                .accessibilityAddTraits(selectedBoardID == board.id ? .isSelected : [])
                             }
+                            .buttonStyle(.plain)
+                            .background { if selectedBoardID == board.id { Rectangle().fill(Color.primary.opacity(0.06)) } }
+                            .accessibilityAddTraits(selectedBoardID == board.id ? .isSelected : [])
                         }
-                    }
-                    HStack(spacing: 4) {
-                        HeaderIcon(symbol: "plus", tint: nil, label: "New Pinboard") {
-                            boardName = ""
-                            creatingBoard = true
-                        }
-                        .popover(isPresented: $creatingBoard, arrowEdge: .bottom) { newBoardForm }
-                        HeaderIcon(symbol: "minus", tint: nil, label: "Remove Pinboard") { confirmRemove = true }
-                            .disabled(selectedBoardID == nil || selectedBoardID == Board.favorites.id)
                     }
                 }
-                .frame(width: 280, alignment: .topLeading)
-                .reportFrame("pinboard-list", space: "settings-canvas")
-                PinboardPreview(
-                    store: store,
-                    canPaste: { automaticInsertion && axTrusted },
-                    boardID: selectedBoardID,
-                    frameStore: frameStore
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                HStack(spacing: 4) {
+                    HeaderIcon(symbol: "plus", tint: nil, label: "New Pinboard") {
+                        boardName = ""
+                        creatingBoard = true
+                    }
+                    .popover(isPresented: $creatingBoard, arrowEdge: .bottom) { newBoardForm }
+                    HeaderIcon(symbol: "minus", tint: nil, label: "Remove Pinboard") { confirmRemove = true }
+                        .disabled(selectedBoardID == nil || selectedBoardID == Board.favorites.id)
+                }
             }
-            .padding(24)
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .frame(width: 280, alignment: .topLeading)
+            .reportFrame("pinboard-list", space: "settings-canvas")
+            PinboardPreview(
+                store: store,
+                canPaste: { automaticInsertion && axTrusted },
+                boardID: selectedBoardID,
+                frameStore: frameStore
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .padding(24)
         .alert("Remove this pinboard?", isPresented: $confirmRemove) {
             Button("Cancel", role: .cancel) {}
             Button("Remove pinboard", role: .destructive) {
@@ -396,21 +393,28 @@ private struct PinboardPreview: View {
     var body: some View {
         GeometryReader { geo in
             let scale = min(1, min(max(geo.size.width, 1) / Metrics.panelWidth, max(geo.size.height, 1) / Metrics.panelHeight))
-            HistorySplitView(
-                store: store,
-                canPaste: canPaste,
-                interactive: false,
-                usesBoardOverride: true,
-                boardOverride: boardID,
-                frameStore: frameStore
-            )
-            .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
-            .scaleEffect(scale, anchor: .topLeading)
-            .frame(width: Metrics.panelWidth * scale, height: Metrics.panelHeight * scale, alignment: .topLeading)
-            .allowsHitTesting(false)
-            .focusable(false)
-            .accessibilityLabel("Panel preview")
-            .reportFrame("pinboard-preview", space: "settings-canvas")
+            let fitted = CGSize(width: Metrics.panelWidth * scale, height: Metrics.panelHeight * scale)
+            ScrollView {
+                HistorySplitView(
+                    store: store,
+                    canPaste: canPaste,
+                    interactive: false,
+                    usesBoardOverride: true,
+                    boardOverride: boardID,
+                    frameStore: frameStore
+                )
+                .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(width: fitted.width, height: fitted.height, alignment: .topLeading)
+                .allowsHitTesting(false)
+                .focusable(false)
+                .accessibilityLabel("Panel preview")
+                .reportFrame("pinboard-preview", space: "settings-canvas")
+                .frame(width: max(geo.size.width, fitted.width), height: max(geo.size.height, fitted.height), alignment: .topLeading)
+            }
+            .scrollContentBackground(.hidden)
+            .scrollIndicators(.hidden)
+            .scrollDisabled(true)
         }
     }
 }

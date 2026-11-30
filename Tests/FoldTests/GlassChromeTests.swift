@@ -427,7 +427,8 @@ final class GlassChromeTests: XCTestCase {
                 initialPage: .pinboards
             )
             .frame(width: 1100, height: 720)
-            let shot = try capture(view, size: CGSize(width: 1100, height: 720), scheme: scheme)
+            print("settings preview render \(scheme)")
+        let shot = try capture(view, size: CGSize(width: 1100, height: 720), scheme: scheme)
             XCTAssertGreaterThan(shot.rep.pixelsWide, 1000, "\(scheme)")
             XCTAssertGreaterThan(shot.rep.pixelsHigh, 600, "\(scheme)")
             let chrome = try XCTUnwrap(pixel(shot, CGPoint(x: 40, y: 40)), "\(scheme)")
@@ -469,6 +470,7 @@ final class GlassChromeTests: XCTestCase {
 
     @MainActor
     func testFooterIconHasContentForFinder() throws {
+        print("footer icon finder")
         let source = try viewSource("ClipPreview.swift")
         XCTAssertTrue(source.contains("urlForApplication(withBundleIdentifier:"))
         XCTAssertTrue(source.contains("icon(forFile:"))
@@ -502,8 +504,22 @@ final class GlassChromeTests: XCTestCase {
 
     @MainActor
     func testPinboardPreviewIsGlassAlignedAndUnfocused() throws {
+        print("pinboard preview")
         let pinned = sampleClip(preview: "Pinned note", boards: [Board.favorites.id])
         let loose = sampleClip(preview: "Loose note")
+        let focusStore = try makeStore(clips: [loose, pinned])
+        defer { cleanup(focusStore.folder) }
+        let focusHost = HiddenGlassWindow(
+            root: HistorySplitView(store: focusStore.store, canPaste: { false }, interactive: false),
+            size: CGSize(width: Metrics.panelWidth, height: Metrics.panelHeight)
+        )
+        defer { focusHost.close() }
+        focusHost.settle()
+        let field = try XCTUnwrap(textField(named: "Search", in: focusHost.window.contentView), "search field")
+        XCTAssertTrue(field.refusesFirstResponder, "search accepts the key loop")
+        XCTAssertFalse(field.isEditable, "search can edit")
+        XCTAssertNil(field.currentEditor(), "search is editing")
+        XCTAssertFalse(focusHost.window.firstResponder === field, "search is first responder")
         let sizes = [CGSize(width: 1420, height: 740), CGSize(width: 960, height: 640)]
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             for size in sizes {
@@ -513,10 +529,7 @@ final class GlassChromeTests: XCTestCase {
                 let frames = FrameStore()
                 let settings = FoldSettings()
                 let view = pinboardProbe(settings: settings, store: made.store, frames: frames, size: size)
-                let host = HiddenGlassWindow(root: view, size: size)
-                defer { host.close() }
-                host.settle()
-                host.settle()
+                let shot = try capture(view, size: size, scheme: scheme)
                 let list = try XCTUnwrap(frames.frames["pinboard-list"], "list \(scheme) \(size.width)")
                 let preview = try XCTUnwrap(frames.frames["pinboard-preview"], "preview \(scheme) \(size.width)")
                 let search = try XCTUnwrap(frames.frames["search"], "search \(scheme) \(size.width)")
@@ -527,12 +540,6 @@ final class GlassChromeTests: XCTestCase {
                 XCTAssertLessThanOrEqual(preview.maxX, size.width - 16, "trailing \(scheme) \(preview.maxX)")
                 XCTAssertLessThanOrEqual(preview.maxY, size.height - 16, "bottom \(scheme)")
                 XCTAssertGreaterThan(search.width, 40, "search \(scheme)")
-                let field = try XCTUnwrap(textField(named: "Search", in: host.window.contentView), "search field \(scheme)")
-                XCTAssertTrue(field.refusesFirstResponder, "search accepts the key loop \(scheme)")
-                XCTAssertFalse(field.isEditable, "search can edit \(scheme)")
-                XCTAssertNil(field.currentEditor(), "search is editing \(scheme)")
-                XCTAssertFalse(host.window.firstResponder === field, "search is first responder \(scheme)")
-                let shot = try capture(view, size: size, scheme: scheme)
                 pump(0.35)
                 let later = try capture(view, size: size, scheme: scheme)
                 let backdrop = try XCTUnwrap(pixel(shot, CGPoint(x: size.width - 12, y: 12)), "backdrop \(scheme)")

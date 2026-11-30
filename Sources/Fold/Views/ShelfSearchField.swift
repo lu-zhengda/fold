@@ -1,15 +1,6 @@
 import AppKit
 import SwiftUI
 
-final class ShelfSearchTextField: NSTextField {
-    var allowsKeyFocus = true
-
-    override func becomeFirstResponder() -> Bool {
-        guard allowsKeyFocus else { return false }
-        return super.becomeFirstResponder()
-    }
-}
-
 enum ShelfKeyboard {
     static func restoreAfterBoardCreation(in window: NSWindow?) {
         guard let window else { return }
@@ -36,8 +27,8 @@ struct ShelfSearchField: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> ShelfSearchTextField {
-        let field = ShelfSearchTextField()
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
@@ -49,17 +40,15 @@ struct ShelfSearchField: NSViewRepresentable {
         field.cell?.isScrollable = true
         field.delegate = context.coordinator
         field.setAccessibilityLabel("Search")
-        field.allowsKeyFocus = allowsKeyFocus
         field.refusesFirstResponder = !allowsKeyFocus
         return field
     }
 
-    func updateNSView(_ field: ShelfSearchTextField, context: Context) {
+    func updateNSView(_ field: NSTextField, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
         applyInk(field)
         if field.stringValue != query { field.stringValue = query }
-        field.allowsKeyFocus = allowsKeyFocus
         guard allowsKeyFocus else {
             field.refusesFirstResponder = true
             if let window = field.window, window.firstResponder === field || field.currentEditor() != nil {

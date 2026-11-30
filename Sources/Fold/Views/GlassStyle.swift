@@ -94,12 +94,13 @@ struct PanelGlass: ViewModifier {
                 content.background(Color(nsColor: .windowBackgroundColor), in: shape)
             } else {
                 GlassEffectContainer {
-                    content.background {
-                        shape.fill(Color.black.opacity(scheme == .dark ? Self.darkScrim : 0))
-                            .background {
-                                shape.fill(Color.clear).glassEffect(material, in: shape)
+                    content
+                        .background {
+                            if scheme == .dark {
+                                shape.fill(Color.black.opacity(Self.darkScrim))
                             }
-                    }
+                        }
+                        .glassEffect(material, in: shape)
                 }
             }
         }

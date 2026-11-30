@@ -272,7 +272,7 @@ final class GlassChromeTests: XCTestCase {
         defer { host.close() }
         pump(0.05)
         for scheme in [ColorScheme.dark, ColorScheme.light] {
-            let shot = try capture(LiveGlassProbe(), size: LiveGlassLayout.canvas, scheme: scheme, scale: 2)
+            let shot = try capture(LiveGlassProbe(), size: LiveGlassLayout.canvas, scheme: scheme)
             let backdrop = try XCTUnwrap(pixel(shot, LiveGlassLayout.backdrop), "\(scheme)")
             let glass = try XCTUnwrap(pixel(shot, LiveGlassLayout.glass), "\(scheme)")
             if channelDelta(glass, backdrop) <= 24 {
@@ -955,57 +955,16 @@ private func band(_ run: ClosedRange<CGFloat>, _ row: CGRect) -> CGRect {
 }
 
 private enum LiveGlassLayout {
-    static let margin: CGFloat = 16
-    static let pad: CGFloat = 16
-    static let gap: CGFloat = 12
-    static let panelWidth: CGFloat = 328
-    static let chipHeight: CGFloat = 30
-    static let iconSide: CGFloat = 30
-    static let cardWidth: CGFloat = 280
-    static let cardHeight: CGFloat = 78
-    static let cardPad: CGFloat = 10
-    static let textWidth: CGFloat = 170
-    static let urlHeight: CGFloat = 24
-    static let detailGap: CGFloat = 6
-    static let detailHeight: CGFloat = 22
-    static let pasteWidth: CGFloat = 120
-    static let pasteHeight: CGFloat = 32
-    static var panelHeight: CGFloat {
-        pad + chipHeight + gap + iconSide + gap + cardHeight + gap + pasteHeight + pad
-    }
-    static var canvas: CGSize {
-        CGSize(width: margin * 2 + panelWidth, height: margin * 2 + panelHeight)
-    }
-    static var originX: CGFloat { margin + pad }
-    static var chipsY: CGFloat { margin + pad }
-    static var iconY: CGFloat { chipsY + chipHeight + gap }
-    static var cardY: CGFloat { iconY + iconSide + gap }
-    static var urlY: CGFloat { cardY + cardPad }
-    static var detailY: CGFloat { urlY + urlHeight + detailGap }
-    static var pasteY: CGFloat { cardY + cardHeight + gap }
-    static var chipRow: CGRect {
-        CGRect(x: originX, y: chipsY, width: panelWidth - pad * 2, height: chipHeight)
-    }
-    static var glyph: CGRect {
-        CGRect(x: originX, y: iconY, width: iconSide, height: iconSide)
-    }
-    static var glyphGround: CGPoint {
-        CGPoint(x: originX + 2, y: iconY + 2)
-    }
-    static var url: CGRect {
-        CGRect(x: originX + cardPad, y: urlY, width: textWidth, height: urlHeight)
-    }
-    static var detail: CGRect {
-        CGRect(x: originX + cardPad, y: detailY, width: textWidth, height: detailHeight)
-    }
-    static var cardSample: CGPoint {
-        CGPoint(x: originX + cardWidth - 14, y: cardY + cardHeight / 2)
-    }
-    static var paste: CGRect {
-        CGRect(x: originX, y: pasteY, width: pasteWidth, height: pasteHeight)
-    }
-    static var backdrop: CGPoint { CGPoint(x: 4, y: canvas.height / 2) }
-    static var glass: CGPoint { CGPoint(x: margin + panelWidth - 18, y: margin + panelHeight - 18) }
+    static let canvas = CGSize(width: 360, height: 280)
+    static let backdrop = CGPoint(x: 6, y: 120)
+    static let glass = CGPoint(x: 300, y: 210)
+    static let cardSample = CGPoint(x: 220, y: 90)
+    static let chipRow = CGRect(x: 28, y: 28, width: 250, height: 30)
+    static let glyph = CGRect(x: 310, y: 28, width: 30, height: 30)
+    static let glyphGround = CGPoint(x: 312, y: 30)
+    static let url = CGRect(x: 40, y: 76, width: 150, height: 22)
+    static let detail = CGRect(x: 40, y: 102, width: 150, height: 20)
+    static let paste = CGRect(x: 28, y: 156, width: 120, height: 32)
 }
 
 private struct LiveGlassProbe: View {
@@ -1013,7 +972,7 @@ private struct LiveGlassProbe: View {
         ZStack(alignment: .topLeading) {
             Color(.sRGB, red: 1, green: 0.93, blue: 0.1, opacity: 1)
             Color.blue.frame(width: 8, height: 8)
-            VStack(alignment: .leading, spacing: LiveGlassLayout.gap) {
+            ZStack(alignment: .topLeading) {
                 BoardChipBar(
                     boards: [Board.favorites],
                     selected: Board.favorites.id,
@@ -1022,29 +981,25 @@ private struct LiveGlassProbe: View {
                     onRemove: { _ in }
                 )
                 .chips
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: LiveGlassLayout.chipHeight)
+                .offset(x: 12, y: 12)
                 HeaderIcon(symbol: "pause.fill", tint: nil, label: "Pause Capture") {}
-                    .frame(width: LiveGlassLayout.iconSide, height: LiveGlassLayout.iconSide, alignment: .leading)
-                ZStack(alignment: .topLeading) {
-                    FlatCard()
-                    VStack(alignment: .leading, spacing: LiveGlassLayout.detailGap) {
-                        URLFitText(url: "https://example.com/guide", size: 18)
-                            .frame(width: LiveGlassLayout.textWidth, height: LiveGlassLayout.urlHeight, alignment: .leading)
-                        WordFitText(text: "Notes · Text · 1d", size: 16)
-                            .foregroundStyle(GlassInk.readable)
-                            .frame(width: LiveGlassLayout.textWidth, height: LiveGlassLayout.detailHeight, alignment: .leading)
-                    }
-                    .padding(LiveGlassLayout.cardPad)
-                }
-                .frame(width: LiveGlassLayout.cardWidth, height: LiveGlassLayout.cardHeight, alignment: .topLeading)
+                    .offset(x: 294, y: 12)
+                FlatCard()
+                    .frame(width: 220, height: 80)
+                    .offset(x: 12, y: 52)
+                URLFitText(url: "https://example.com/guide", size: 18)
+                    .frame(width: 150, height: 22, alignment: .leading)
+                    .offset(x: 24, y: 60)
+                WordFitText(text: "Notes · Text · 1d", size: 16)
+                    .foregroundStyle(GlassInk.readable)
+                    .frame(width: 150, height: 20, alignment: .leading)
+                    .offset(x: 24, y: 86)
                 PasteButton(title: "Paste", action: {})
-                    .frame(width: LiveGlassLayout.pasteWidth, height: LiveGlassLayout.pasteHeight, alignment: .leading)
+                    .offset(x: 12, y: 140)
             }
-            .padding(LiveGlassLayout.pad)
-            .frame(width: LiveGlassLayout.panelWidth, height: LiveGlassLayout.panelHeight, alignment: .topLeading)
+            .frame(width: 328, height: 248, alignment: .topLeading)
             .panelGlass()
-            .offset(x: LiveGlassLayout.margin, y: LiveGlassLayout.margin)
+            .offset(x: 16, y: 16)
         }
         .frame(width: LiveGlassLayout.canvas.width, height: LiveGlassLayout.canvas.height, alignment: .topLeading)
     }

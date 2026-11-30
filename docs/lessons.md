@@ -13,6 +13,10 @@ Each entry: **date** — what happened — what changed (or what we learned).
 
 ---
 
+## 2026-11-30
+
+**notarytool rejected the signed v2.2.0 disk image before upload.** Twice on the hosted runner, `notarytool submit` said `Fold-2.2.0.dmg must be a zip archive (.zip), flat installer package (.pkg), or UDIF disk image (.dmg)`, although the same steps had published v2.1.0 and the unsigned CI image attached fine. `release.sh` now checks with `hdiutil imageinfo` that the image is UDZO and that its signature verifies, then submits with `--force` to skip only notarytool's local sniff. Apple's service, `stapler validate`, `spctl` and `verify-image.sh --distribution` still check the image.
+
 ## 2026-11-24
 
 **CI launch smoke now checks clipboard capture, not only that the process starts.** `ShelfStore` samples `NSPasteboard.general.changeCount` on a 0.45 second timer and stores one entry per payload digest, newest first; copying the same payload again moves that entry to the front. `./script/verify.sh --launch` writes three distinct strings (plain text, a URL, and a multi-line string) to the general pasteboard and reads `History.plist` from a temporary `--library-folder`. The folder override and `capture-status.txt` exist only when that argument is set. The check polls for up to 15 seconds per item and fails the `test` job with the expected and actual previews. `launch-smoke.swift --self-test` rejects a snapshot that is missing an item, so the failure path stays covered without leaving a broken expectation in the branch. UI scripting is not used; GitHub-hosted runners cannot grant Accessibility.

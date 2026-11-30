@@ -159,14 +159,28 @@ enum AppIcon {
     }
 
     private static func rasterized(_ icon: NSImage) -> NSImage {
-        let side: CGFloat = 64
+        let side = 64
         let size = NSSize(width: side, height: side)
-        let drawn = NSImage(size: size, flipped: false) { rect in
-            icon.draw(in: rect)
-            return true
-        }
-        guard let tiff = drawn.tiffRepresentation, let flat = NSImage(data: tiff) else { return drawn }
-        flat.size = size
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: side,
+            pixelsHigh: side,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ), let context = NSGraphicsContext(bitmapImageRep: rep) else { return icon }
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        icon.draw(in: NSRect(origin: .zero, size: size))
+        context.flushGraphics()
+        NSGraphicsContext.restoreGraphicsState()
+        let flat = NSImage(size: size)
+        flat.addRepresentation(rep)
         flat.isTemplate = false
         return flat
     }

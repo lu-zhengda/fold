@@ -40,7 +40,7 @@ struct ShelfSearchField: NSViewRepresentable {
         field.cell?.isScrollable = true
         field.delegate = context.coordinator
         field.setAccessibilityLabel("Search")
-        field.refusesFirstResponder = !allowsKeyFocus
+        applyKeyFocus(field)
         return field
     }
 
@@ -50,10 +50,7 @@ struct ShelfSearchField: NSViewRepresentable {
         applyInk(field)
         if field.stringValue != query { field.stringValue = query }
         guard allowsKeyFocus else {
-            field.refusesFirstResponder = true
-            if let window = field.window, window.firstResponder === field || field.currentEditor() != nil {
-                window.makeFirstResponder(nil)
-            }
+            applyKeyFocus(field)
             return
         }
         guard coordinator.lastFocusRequest != focusRequest else { return }
@@ -65,6 +62,12 @@ struct ShelfSearchField: NSViewRepresentable {
             window.makeFirstResponder(field)
             field.currentEditor()?.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
         }
+    }
+
+    private func applyKeyFocus(_ field: NSTextField) {
+        field.isEditable = allowsKeyFocus
+        field.isSelectable = allowsKeyFocus
+        field.refusesFirstResponder = !allowsKeyFocus
     }
 
     private func applyInk(_ field: NSTextField) {

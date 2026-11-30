@@ -529,6 +529,7 @@ final class GlassChromeTests: XCTestCase {
                 XCTAssertGreaterThan(search.width, 40, "search \(scheme)")
                 let field = try XCTUnwrap(textField(named: "Search", in: host.window.contentView), "search field \(scheme)")
                 XCTAssertTrue(field.refusesFirstResponder, "search accepts the key loop \(scheme)")
+                XCTAssertFalse(field.isEditable, "search can edit \(scheme)")
                 XCTAssertNil(field.currentEditor(), "search is editing \(scheme)")
                 XCTAssertFalse(host.window.firstResponder === field, "search is first responder \(scheme)")
                 let shot = try capture(view, size: size, scheme: scheme)

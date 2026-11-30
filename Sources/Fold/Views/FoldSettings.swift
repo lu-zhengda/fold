@@ -394,27 +394,22 @@ private struct PinboardPreview: View {
         GeometryReader { geo in
             let scale = min(1, min(max(geo.size.width, 1) / Metrics.panelWidth, max(geo.size.height, 1) / Metrics.panelHeight))
             let fitted = CGSize(width: Metrics.panelWidth * scale, height: Metrics.panelHeight * scale)
-            ScrollView {
-                HistorySplitView(
-                    store: store,
-                    canPaste: canPaste,
-                    interactive: false,
-                    usesBoardOverride: true,
-                    boardOverride: boardID,
-                    frameStore: frameStore
-                )
-                .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
-                .scaleEffect(scale, anchor: .topLeading)
-                .frame(width: fitted.width, height: fitted.height, alignment: .topLeading)
-                .allowsHitTesting(false)
-                .focusable(false)
-                .accessibilityLabel("Panel preview")
-                .reportFrame("pinboard-preview", space: "settings-canvas")
-                .frame(width: max(geo.size.width, fitted.width), height: max(geo.size.height, fitted.height), alignment: .topLeading)
-            }
-            .scrollContentBackground(.hidden)
-            .scrollIndicators(.hidden)
-            .scrollDisabled(true)
+            HistorySplitView(
+                store: store,
+                canPaste: canPaste,
+                interactive: false,
+                usesBoardOverride: true,
+                boardOverride: boardID,
+                frameStore: frameStore
+            )
+            .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
+            .scaleEffect(scale, anchor: .topLeading)
+            .frame(width: fitted.width, height: fitted.height, alignment: .topLeading)
+            .allowsHitTesting(false)
+            .focusable(false)
+            .accessibilityLabel("Panel preview")
+            .reportFrame("pinboard-preview", space: "settings-canvas")
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }

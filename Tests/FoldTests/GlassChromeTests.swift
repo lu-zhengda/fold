@@ -427,8 +427,7 @@ final class GlassChromeTests: XCTestCase {
                 initialPage: .pinboards
             )
             .frame(width: 1100, height: 720)
-            print("settings preview render \(scheme)")
-        let shot = try capture(view, size: CGSize(width: 1100, height: 720), scheme: scheme)
+            let shot = try captureWindow(view, size: CGSize(width: 1100, height: 720), scheme: scheme, note: "settings preview")
             XCTAssertGreaterThan(shot.rep.pixelsWide, 1000, "\(scheme)")
             XCTAssertGreaterThan(shot.rep.pixelsHigh, 600, "\(scheme)")
             let chrome = try XCTUnwrap(pixel(shot, CGPoint(x: 40, y: 40)), "\(scheme)")
@@ -469,9 +468,7 @@ final class GlassChromeTests: XCTestCase {
     }
 
     @MainActor
-    @MainActor
     func testFooterIconHasContentForFinder() throws {
-        print("footer icon finder")
         let source = try viewSource("ClipPreview.swift")
         XCTAssertTrue(source.contains("urlForApplication(withBundleIdentifier:"))
         XCTAssertTrue(source.contains("icon(forFile:"))
@@ -490,7 +487,6 @@ final class GlassChromeTests: XCTestCase {
     }
 
     @MainActor
-    @MainActor
     func testFooterIconIsBlankForAnUnknownBundle() throws {
         let shot = try capture(
             FooterProbe(bundleID: "zz.fold.missing.source", title: "Image", meta: "Preview · 1s ago"),
@@ -506,7 +502,6 @@ final class GlassChromeTests: XCTestCase {
 
     @MainActor
     func testPinboardPreviewIsGlassAlignedAndUnfocused() throws {
-        print("pinboard preview")
         let pinned = sampleClip(preview: "Pinned note", boards: [Board.favorites.id])
         let loose = sampleClip(preview: "Loose note")
         let focusStore = try makeStore(clips: [loose, pinned])
@@ -516,7 +511,9 @@ final class GlassChromeTests: XCTestCase {
             size: CGSize(width: Metrics.panelWidth, height: Metrics.panelHeight)
         )
         defer { focusHost.close() }
-        focusHost.settle()
+        try withinGlassLimit(note: "preview focus") {
+            focusHost.layoutExplicitly()
+        }
         let field = try XCTUnwrap(textField(named: "Search", in: focusHost.window.contentView), "search field")
         XCTAssertTrue(field.refusesFirstResponder, "search accepts the key loop")
         XCTAssertFalse(field.isEditable, "search can edit")
@@ -531,7 +528,10 @@ final class GlassChromeTests: XCTestCase {
                 let frames = FrameStore()
                 let settings = FoldSettings()
                 let view = pinboardProbe(settings: settings, store: made.store, frames: frames, size: size)
-                let shot = try capture(view, size: size, scheme: scheme)
+                let mode = scheme == .dark ? "dark" : "light"
+                let shots = try captureWindowTwice(view, size: size, scheme: scheme, note: "pinboard \(Int(size.width)) \(mode)")
+                let shot = shots.first
+                let later = shots.later
                 let list = try XCTUnwrap(frames.frames["pinboard-list"], "list \(scheme) \(size.width)")
                 let preview = try XCTUnwrap(frames.frames["pinboard-preview"], "preview \(scheme) \(size.width)")
                 let search = try XCTUnwrap(frames.frames["search"], "search \(scheme) \(size.width)")
@@ -542,8 +542,6 @@ final class GlassChromeTests: XCTestCase {
                 XCTAssertLessThanOrEqual(preview.maxX, size.width - 16, "trailing \(scheme) \(preview.maxX)")
                 XCTAssertLessThanOrEqual(preview.maxY, size.height - 16, "bottom \(scheme)")
                 XCTAssertGreaterThan(search.width, 40, "search \(scheme)")
-                pump(0.35)
-                let later = try capture(view, size: size, scheme: scheme)
                 let backdrop = try XCTUnwrap(pixel(shot, CGPoint(x: size.width - 12, y: 12)), "backdrop \(scheme)")
                 let scale = preview.width / Metrics.panelWidth
                 let glassPoint = CGPoint(x: preview.minX + 6 * scale, y: preview.minY + 90 * scale)
@@ -891,13 +889,83 @@ private func cleanup(_ folder: URL) {
 
 @MainActor
 private func capture<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, scale: CGFloat = 1) throws -> Shot {
-    let renderer = ImageRenderer(content: view.environment(\.colorScheme, scheme))
-    renderer.scale = scale
-    renderer.proposedSize = ProposedViewSize(width: size.width, height: size.height)
-    let image = try XCTUnwrap(renderer.nsImage)
-    let rep = try XCTUnwrap(image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) })
+    try withinGlassLimit(note: "renderer \(Int(size.width))x\(Int(size.height))") {
+        let renderer = ImageRenderer(content: view.environment(\.colorScheme, scheme))
+        renderer.scale = scale
+        renderer.proposedSize = ProposedViewSize(width: size.width, height: size.height)
+        let image = try XCTUnwrap(renderer.nsImage)
+        let rep = try XCTUnwrap(image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) })
+        let width = CGFloat(max(rep.pixelsWide, 1))
+        return Shot(rep: rep, scale: width / size.width, flipY: blueAtBottom(rep), size: size)
+    }
+}
+
+@MainActor
+private func captureWindow<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, note: String) throws -> Shot {
+    try withinGlassLimit(note: note) {
+        let host = HiddenGlassWindow(root: markedWindowRoot(view, size: size, scheme: scheme), size: size)
+        defer { host.close() }
+        host.layoutExplicitly(scheme: scheme)
+        return try windowShot(host, size: size, note: note)
+    }
+}
+
+@MainActor
+private func captureWindowTwice<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, note: String) throws -> (first: Shot, later: Shot) {
+    try withinGlassLimit(note: note) {
+        let host = HiddenGlassWindow(root: markedWindowRoot(view, size: size, scheme: scheme), size: size)
+        defer { host.close() }
+        host.layoutExplicitly(scheme: scheme)
+        let first = try windowShot(host, size: size, note: note)
+        RunLoop.current.run(mode: .common, before: Date().addingTimeInterval(0.05))
+        host.layoutExplicitly(scheme: scheme)
+        let later = try windowShot(host, size: size, note: "\(note) later")
+        return (first, later)
+    }
+}
+
+@MainActor
+private func markedWindowRoot<V: View>(_ view: V, size: CGSize, scheme: ColorScheme) -> some View {
+    ZStack(alignment: .topLeading) {
+        view.environment(\.colorScheme, scheme)
+        Color.blue.frame(width: 8, height: 8)
+    }
+    .frame(width: size.width, height: size.height, alignment: .topLeading)
+}
+
+@MainActor
+private func windowShot(_ host: HiddenGlassWindow, size: CGSize, note: String) throws -> Shot {
+    let rep = try XCTUnwrap(host.bitmap(), "\(note) bitmap")
     let width = CGFloat(max(rep.pixelsWide, 1))
     return Shot(rep: rep, scale: width / size.width, flipY: blueAtBottom(rep), size: size)
+}
+
+@MainActor
+private func withinGlassLimit<T>(_ seconds: TimeInterval = 20, note: String, _ body: () throws -> T) rethrows -> T {
+    let deadline = GlassDeadline(seconds, note: note)
+    defer { deadline.end() }
+    return try body()
+}
+
+private final class GlassDeadline {
+    private var timer: DispatchSourceTimer?
+
+    init(_ seconds: TimeInterval, note: String) {
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+        timer.schedule(deadline: .now() + seconds)
+        timer.setEventHandler {
+            fputs("glass render exceeded \(Int(seconds))s \(note)\n", stderr)
+            fflush(stderr)
+            _exit(71)
+        }
+        timer.resume()
+        self.timer = timer
+    }
+
+    func end() {
+        timer?.cancel()
+        timer = nil
+    }
 }
 
 private struct Shot {
@@ -1012,21 +1080,23 @@ private func inkBands(_ shot: Shot, backdrop: Ink) -> Int {
 
 @MainActor
 private func renderPlate(pressed: Bool, scheme: ColorScheme) throws -> PlateReading {
-    let plate = HoverPlate(pressed: pressed)
-        .frame(width: 90, height: 56)
-        .padding(10)
-        .background(scheme == .dark ? Color.black : Color.white)
-        .environment(\.colorScheme, scheme)
-    let renderer = ImageRenderer(content: plate)
-    renderer.scale = 1
-    renderer.isOpaque = true
-    renderer.proposedSize = ProposedViewSize(width: 110, height: 76)
-    let image = try XCTUnwrap(renderer.nsImage)
-    let rep = try XCTUnwrap(image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) })
-    let center = try XCTUnwrap(rgba(try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2))))
-    let edge = try XCTUnwrap(rgba(try XCTUnwrap(rep.colorAt(x: Int(Double(rep.pixelsWide) * 0.18), y: rep.pixelsHigh / 2))))
-    let outside = try XCTUnwrap(rgba(try XCTUnwrap(rep.colorAt(x: 2, y: 2))))
-    return PlateReading(center: center, edge: edge, outside: outside)
+    try withinGlassLimit(note: "hover plate") {
+        let plate = HoverPlate(pressed: pressed)
+            .frame(width: 90, height: 56)
+            .padding(10)
+            .background(scheme == .dark ? Color.black : Color.white)
+            .environment(\.colorScheme, scheme)
+        let renderer = ImageRenderer(content: plate)
+        renderer.scale = 1
+        renderer.isOpaque = true
+        renderer.proposedSize = ProposedViewSize(width: 110, height: 76)
+        let image = try XCTUnwrap(renderer.nsImage)
+        let rep = try XCTUnwrap(image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) })
+        let center = try XCTUnwrap(rgba(try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2))))
+        let edge = try XCTUnwrap(rgba(try XCTUnwrap(rep.colorAt(x: Int(Double(rep.pixelsWide) * 0.18), y: rep.pixelsHigh / 2))))
+        let outside = try XCTUnwrap(rgba(try XCTUnwrap(rep.colorAt(x: 2, y: 2))))
+        return PlateReading(center: center, edge: edge, outside: outside)
+    }
 }
 
 private func settle() {
@@ -1207,10 +1277,12 @@ private final class HiddenGlassWindow {
         )
         panel.isReleasedWhenClosed = false
         panel.ignoresMouseEvents = true
+        panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
         let controller = NSHostingController(rootView: root)
         controller.sizingOptions = []
         controller.view.frame = NSRect(origin: .zero, size: size)
         panel.contentViewController = controller
+        panel.contentView?.frame = NSRect(origin: .zero, size: size)
         window = panel
         host = controller
     }
@@ -1219,6 +1291,42 @@ private final class HiddenGlassWindow {
         pump(0.06)
         host.view.layoutSubtreeIfNeeded()
         pump(0.06)
+    }
+
+    func layoutExplicitly(scheme: ColorScheme? = nil) {
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        let bounds = NSRect(origin: .zero, size: window.contentView?.bounds.size ?? host.view.frame.size)
+        host.view.frame = bounds
+        if let scheme {
+            let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+            window.appearance = appearance
+            host.view.appearance = appearance
+        }
+        host.view.layoutSubtreeIfNeeded()
+        RunLoop.current.run(mode: .common, before: Date().addingTimeInterval(0.05))
+        host.view.layoutSubtreeIfNeeded()
+    }
+
+    func bitmap() -> NSBitmapImageRep? {
+        let bounds = host.view.bounds
+        let wide = max(Int(bounds.width.rounded()), 1)
+        let high = max(Int(bounds.height.rounded()), 1)
+        guard wide > 1, high > 1, let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: wide,
+            pixelsHigh: high,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return nil }
+        rep.size = bounds.size
+        host.view.cacheDisplay(in: bounds, to: rep)
+        return rep
     }
 
     func close() {

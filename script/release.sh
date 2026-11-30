@@ -50,17 +50,9 @@ spctl --assess --type execute --verbose "$app"
 image="Fold-$version.dmg"
 create_image "$work/image" "$work/$image"
 codesign --timestamp --sign "$SIGNING_IDENTITY" "$work/$image"
-# notarytool's local file-type sniff rejected a valid signed UDZO image on the
-# hosted runner (v2.2.0). Check the format with hdiutil instead and skip the
-# sniff; Apple's service, stapler and Gatekeeper still check the image below.
-image_format=$(hdiutil imageinfo "$work/$image" | awk '/^Format: / { print $2 }')
-if [[ "$image_format" != UDZO ]]; then
-    echo "expected a UDZO disk image, got '${image_format:-unknown}'" >&2
-    hdiutil imageinfo "$work/$image" >&2 || true
-    exit 1
-fi
+check_image "$work/$image" "after Developer ID signing"
 codesign --verify --strict "$work/$image"
-notarize "$work/$image" "$work/$image" --force
+notarize "$work/$image" "$work/$image"
 spctl --assess --type open --context context:primary-signature --verbose "$work/$image"
 mkdir "$work/feed"
 ln "$work/$image" "$work/feed/$image"

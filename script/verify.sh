@@ -41,6 +41,9 @@ build_bundle "$app"
 stamp_version "$app" "$version"
 codesign --force --sign - "$app"
 create_image "$work/image" "$work/Fold.dmg"
+cp "$work/Fold.dmg" "$work/signed.dmg"
+codesign --sign - "$work/signed.dmg"
+check_image "$work/signed.dmg" "after ad hoc signing"
 build=$(bundle_build_number "$version")
 EXPECTED_BUILD=$build script/verify-image.sh "$work/Fold.dmg" "$version"
 if [[ ${1:-} == --launch ]]; then

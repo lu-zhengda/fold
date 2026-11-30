@@ -59,8 +59,31 @@ stamp_version() {
         -c "Set :CFBundleVersion $build" "$app/Contents/Info.plist"
 }
 
+# Fails unless the image opens as a compressed UDIF (UDZO) image. $2 names the step.
+check_image() {
+    local image=$1 step=$2 format
+    format=$(hdiutil imageinfo "$image" 2>/dev/null | awk '/^Format: / { print $2 }' || true)
+    if [[ "$format" == UDZO ]]; then
+        echo "disk image is UDZO $step"
+        return 0
+    fi
+    echo "disk image is not a readable UDZO image $step (format '${format:-unknown}')" >&2
+    ls -l "$image" >&2 || true
+    hdiutil imageinfo "$image" >&2 || true
+    return 1
+}
+
 create_image() {
     local folder=$1 image=$2
     ln -s /Applications "$folder/Applications"
     hdiutil create -volname Fold -srcfolder "$folder" -fs HFS+ -format UDZO "$image"
+    if check_image "$image" "after hdiutil create"; then return 0; fi
+    # Fall back to a read-write image converted to UDZO.
+    local scratch
+    scratch=$(mktemp -d)
+    rm -f "$image"
+    hdiutil create -volname Fold -srcfolder "$folder" -fs HFS+ -format UDRW "$scratch/rw.dmg"
+    hdiutil convert "$scratch/rw.dmg" -format UDZO -o "$image"
+    rm -rf "$scratch"
+    check_image "$image" "after hdiutil convert"
 }

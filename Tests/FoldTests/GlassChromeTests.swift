@@ -469,6 +469,7 @@ final class GlassChromeTests: XCTestCase {
     }
 
     @MainActor
+    @MainActor
     func testFooterIconHasContentForFinder() throws {
         print("footer icon finder")
         let source = try viewSource("ClipPreview.swift")
@@ -488,6 +489,7 @@ final class GlassChromeTests: XCTestCase {
         XCTAssertGreaterThan(reading.filled, 6, "finder icon is only an edge")
     }
 
+    @MainActor
     @MainActor
     func testFooterIconIsBlankForAnUnknownBundle() throws {
         let shot = try capture(

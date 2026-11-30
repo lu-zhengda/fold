@@ -147,7 +147,7 @@ struct ClipCard: View {
 }
 
 enum AppIcon {
-    static func image(for bundleID: String?) -> NSImage? {
+    @MainActor static func image(for bundleID: String?) -> NSImage? {
         guard let bundleID, !bundleID.isEmpty else { return nil }
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
             return rasterized(NSWorkspace.shared.icon(forFile: url.path))
@@ -158,7 +158,7 @@ enum AppIcon {
         return nil
     }
 
-    private static func rasterized(_ icon: NSImage) -> NSImage {
+    @MainActor private static func rasterized(_ icon: NSImage) -> NSImage {
         let size = NSSize(width: 64, height: 64)
         var proposed = NSRect(origin: .zero, size: size)
         guard let cg = icon.cgImage(forProposedRect: &proposed, context: nil, hints: nil) else { return icon }

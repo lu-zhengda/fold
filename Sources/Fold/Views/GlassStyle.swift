@@ -117,7 +117,7 @@ struct ClearInk: ShapeStyle {
 
 struct PanelGlass: ViewModifier {
     static let darkTint = 0.20
-    static let darkScrim = 0.16
+    static let darkScrim = 0.24
     var solid = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast

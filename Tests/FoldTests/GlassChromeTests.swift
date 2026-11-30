@@ -312,7 +312,7 @@ final class GlassChromeTests: XCTestCase {
 
     @MainActor
     func testPausedWarningFavoriteAndClearContrastOnRealGlass() throws {
-        XCTAssertEqual(PanelGlass.darkScrim, 0.16, accuracy: 0.001)
+        XCTAssertEqual(PanelGlass.darkScrim, 0.24, accuracy: 0.001)
         let history = try viewSource("HistorySplitView.swift")
         XCTAssertTrue(history.contains("StatusInk.attention"))
         XCTAssertTrue(history.contains("AttentionInk()"))

@@ -79,9 +79,45 @@ enum SolidAccent {
     static var rgb: AccentRGB { control }
 }
 
+enum StatusInk {
+    static let attentionLight = AccentRGB(red: 0.70, green: 0.26, blue: 0)
+    static let attentionDark = AccentRGB(red: 1, green: 0.74, blue: 0.18)
+    static let favoriteLight = AccentRGB(red: 0.56, green: 0.36, blue: 0)
+    static let clearLight = AccentRGB(red: 0.68, green: 0.09, blue: 0.08)
+    static let clearDark = AccentRGB(red: 1, green: 0.92, blue: 0.86)
+
+    static func attention(_ scheme: ColorScheme) -> Color {
+        fill(scheme == .dark ? attentionDark : attentionLight)
+    }
+
+    static func favorite(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.yellow : fill(favoriteLight)
+    }
+
+    static func clear(_ scheme: ColorScheme) -> Color {
+        fill(scheme == .dark ? clearDark : clearLight)
+    }
+
+    static func fill(_ rgb: AccentRGB) -> Color {
+        Color(.sRGB, red: Double(rgb.red), green: Double(rgb.green), blue: Double(rgb.blue), opacity: 1)
+    }
+}
+
+struct AttentionInk: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> AnyShapeStyle {
+        AnyShapeStyle(StatusInk.attention(environment.colorScheme))
+    }
+}
+
+struct ClearInk: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> AnyShapeStyle {
+        AnyShapeStyle(StatusInk.clear(environment.colorScheme))
+    }
+}
+
 struct PanelGlass: ViewModifier {
     static let darkTint = 0.20
-    static let darkScrim = 0.50
+    static let darkScrim = 0.16
     var solid = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast

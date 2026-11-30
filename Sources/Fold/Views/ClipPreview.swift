@@ -16,6 +16,7 @@ struct ClipCard: View {
     @State private var image: NSImage?
     @State private var files: [URL] = []
 
+    @Environment(\.colorScheme) private var scheme
     private var favoriteOn: Bool { clip.boards.contains(Board.favorites.id) }
 
     var body: some View {
@@ -36,7 +37,7 @@ struct ClipCard: View {
                         .reportFrame("card-meta")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                CardIcon(symbol: favoriteOn ? "star.fill" : "star", tint: favoriteOn ? Color.yellow : nil, label: favoriteOn ? "Remove from Favorites" : "Add to Favorites", action: favorite)
+                CardIcon(symbol: favoriteOn ? "star.fill" : "star", tint: favoriteOn ? StatusInk.favorite(scheme) : nil, label: favoriteOn ? "Remove from Favorites" : "Add to Favorites", action: favorite)
                 CardIcon(symbol: "trash", tint: nil, label: "Delete", action: delete)
                 PasteButton(title: canPaste ? "Paste" : "Copy", action: canPaste ? paste : copy)
                     .reportFrame("paste")

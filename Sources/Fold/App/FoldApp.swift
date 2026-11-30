@@ -31,6 +31,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
     private var outsideClickMonitor: Any?
     private var choosingFile = false
     private var lastExternalApp: NSRunningApplication?
+    private let dismissal = PanelDismissal()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         rememberExternalApp(NSWorkspace.shared.frontmostApplication)
@@ -53,7 +54,8 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
             copy: { [weak self] in self?.copyClip($0) },
             dismiss: { [weak self] in self?.hide() },
             openSettings: { [weak self] in self?.openSettings() },
-            canPaste: { [weak self] in self?.canPaste ?? false }
+            canPaste: { [weak self] in self?.canPaste ?? false },
+            panelDismissal: dismissal
         ))
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = status.button {
@@ -74,6 +76,10 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidResignActive(_ notification: Notification) {
+        guard !dismissal.shouldKeepPanel(reason: .resign, click: nil, windows: []) else {
+            if panel?.isVisible == true { panel?.makeKeyAndOrderFront(nil) }
+            return
+        }
         dismissPanel()
     }
 
@@ -131,6 +137,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
 
     /// Presents the shelf without activating Fold, so the frontmost editor keeps typing context until dismiss.
     @objc private func show() {
+        dismissal.reset()
         rememberExternalApp(NSWorkspace.shared.frontmostApplication)
         target = lastExternalApp
         store.capture()
@@ -145,8 +152,12 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         store.selection = nil
         store.openCount += 1
         if outsideClickMonitor == nil {
-            outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-                self?.dismissPanel()
+            outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                guard let self else { return }
+                let windows = NSApp.windows.map { AppWindowFrame(visible: $0.isVisible, frame: $0.frame) }
+                let click = PanelDismissal.screenPoint(of: event)
+                guard !self.dismissal.shouldKeepPanel(reason: .outsideClick, click: click, windows: windows) else { return }
+                self.dismissPanel()
             }
         }
         panel.makeKeyAndOrderFront(nil)
@@ -155,6 +166,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
 
     private func dismissPanel() {
         guard !choosingFile else { return }
+        dismissal.reset()
         if let outsideClickMonitor {
             NSEvent.removeMonitor(outsideClickMonitor)
             self.outsideClickMonitor = nil

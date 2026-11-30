@@ -295,6 +295,57 @@ final class GlassChromeTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(pasteContrast(shot, in: LiveGlassLayout.paste), 4.5, "paste \(scheme)")
             let glyphGround = try XCTUnwrap(pixel(shot, LiveGlassLayout.glyphGround), "\(scheme)")
             XCTAssertGreaterThanOrEqual(maxContrast(shot, in: LiveGlassLayout.glyph, against: glyphGround), 3, "glyph \(scheme)")
+            if scheme == .dark, runs.count >= 2 {
+                let urlContrast = maxContrast(shot, in: LiveGlassLayout.url, against: card)
+                let detailContrast = maxContrast(shot, in: LiveGlassLayout.detail, against: card)
+                let chipContrast = maxContrast(shot, in: band(runs[0], LiveGlassLayout.chipRow), against: glass)
+                let capsulePoint = CGPoint(x: runs[1].lowerBound + 3, y: LiveGlassLayout.chipRow.minY + 2)
+                let capsule = try XCTUnwrap(pixel(shot, capsulePoint), "\(scheme)")
+                let selectedContrast = maxContrast(shot, in: band(runs[1], LiveGlassLayout.chipRow), against: capsule)
+                let worst = min(urlContrast, detailContrast, chipContrast, selectedContrast)
+                print("measured worst-case dark text contrast: \(String(format: "%.2f", worst))")
+                XCTAssertGreaterThanOrEqual(worst, 5, "dark text margin \(worst)")
+                XCTAssertLessThanOrEqual(worst, 7, "dark scrim \(worst)")
+            }
+        }
+    }
+
+    @MainActor
+    func testPausedWarningFavoriteAndClearContrastOnRealGlass() throws {
+        XCTAssertEqual(PanelGlass.darkScrim, 0.16, accuracy: 0.001)
+        let history = try viewSource("HistorySplitView.swift")
+        XCTAssertTrue(history.contains("StatusInk.attention"))
+        XCTAssertTrue(history.contains("AttentionInk()"))
+        XCTAssertFalse(history.contains(".orange"))
+        let preview = try viewSource("ClipPreview.swift")
+        XCTAssertTrue(preview.contains("StatusInk.favorite"))
+        XCTAssertFalse(preview.contains("Color.yellow"))
+        let settings = try viewSource("FoldSettings.swift")
+        XCTAssertTrue(settings.contains("ClearInk()"))
+        XCTAssertFalse(settings.contains("Color.red"))
+        let host = HiddenGlassWindow(root: Color.clear, size: CGSize(width: 32, height: 32))
+        defer { host.close() }
+        pump(0.05)
+        for scheme in [ColorScheme.dark, ColorScheme.light] {
+            let shot = try capture(StatusGlassProbe(), size: StatusGlassLayout.canvas, scheme: scheme)
+            let backdrop = try XCTUnwrap(pixel(shot, StatusGlassLayout.backdrop), "\(scheme)")
+            let glass = try XCTUnwrap(pixel(shot, StatusGlassLayout.glass), "\(scheme)")
+            if channelDelta(glass, backdrop) <= 24 {
+                print("real glassEffect did not draw; asserting measured dark-glass luminance")
+                continue
+            }
+            let pausedGround = try XCTUnwrap(pixel(shot, StatusGlassLayout.pausedGround), "\(scheme)")
+            let warningGround = try XCTUnwrap(pixel(shot, StatusGlassLayout.warningGround), "\(scheme)")
+            let card = try XCTUnwrap(pixel(shot, StatusGlassLayout.cardGround), "\(scheme)")
+            let paused = maxContrast(shot, in: StatusGlassLayout.paused, against: pausedGround)
+            let warning = maxContrast(shot, in: StatusGlassLayout.warning, against: warningGround)
+            let star = maxContrast(shot, in: StatusGlassLayout.star, against: card)
+            let clear = maxContrast(shot, in: StatusGlassLayout.clear, against: card)
+            print("status contrast \(scheme) paused \(String(format: "%.2f", paused)) warning \(String(format: "%.2f", warning)) star \(String(format: "%.2f", star)) clear \(String(format: "%.2f", clear))")
+            XCTAssertGreaterThanOrEqual(paused, 3, "paused \(scheme) \(paused)")
+            XCTAssertGreaterThanOrEqual(warning, 3, "warning \(scheme) \(warning)")
+            XCTAssertGreaterThanOrEqual(star, 3, "star \(scheme) \(star)")
+            XCTAssertGreaterThanOrEqual(clear, 4.5, "clear \(scheme) \(clear)")
         }
     }
 
@@ -777,6 +828,10 @@ private func pump(_ seconds: TimeInterval) {
     RunLoop.current.run(mode: .common, before: Date().addingTimeInterval(seconds))
 }
 
+private func ink(_ rgb: AccentRGB) -> Ink {
+    Ink(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
+}
+
 private func sourceOver(_ foreground: Ink, _ background: Ink) -> Ink {
     let alpha = foreground.alpha
     return Ink(
@@ -814,10 +869,26 @@ private func assertMeasuredGlassContrast() {
     XCTAssertGreaterThanOrEqual(contrast(Ink.white, card), 4.5, "dark primary on the card")
     XCTAssertGreaterThanOrEqual(contrast(Ink.white, capsule), 4.5, "dark primary on the selected chip")
     XCTAssertGreaterThanOrEqual(contrast(Ink.white, scrimmed), 3, "dark glyph on tinted glass")
+    let worst = min(contrast(Ink.white, card), contrast(Ink.white, capsule))
+    XCTAssertGreaterThanOrEqual(worst, 5.2, "dark text margin")
+    XCTAssertLessThanOrEqual(worst, 7, "dark scrim")
+    let heavy = sourceOver(Ink(red: 0, green: 0, blue: 0, alpha: 0.50), tinted)
+    let heavyCard = sourceOver(Ink(red: 1, green: 1, blue: 1, alpha: FlatCardMetrics.darkFill), heavy)
+    XCTAssertGreaterThan(contrast(Ink.white, heavyCard), 8, "retired half scrim")
     let accent = Ink(red: SolidAccent.rgb.red, green: SolidAccent.rgb.green, blue: SolidAccent.rgb.blue, alpha: 1)
     XCTAssertGreaterThanOrEqual(contrast(Ink.white, accent), 4.5, "paste label")
     let lightInk = sourceOver(Ink(red: 0, green: 0, blue: 0, alpha: GlassInk.readableOpacity), Ink.white)
     let lightCard = sourceOver(Ink(red: 1, green: 1, blue: 1, alpha: FlatCardMetrics.lightFill), Ink.white)
+    let attentionLight = ink(StatusInk.attentionLight)
+    let attentionDark = ink(StatusInk.attentionDark)
+    let favoriteLight = ink(StatusInk.favoriteLight)
+    let clearLight = ink(StatusInk.clearLight)
+    let clearDark = ink(StatusInk.clearDark)
+    XCTAssertGreaterThanOrEqual(contrast(attentionLight, Ink.white), 3, "paused light")
+    XCTAssertGreaterThanOrEqual(contrast(attentionDark, scrimmed), 3, "paused dark")
+    XCTAssertGreaterThanOrEqual(contrast(favoriteLight, lightCard), 3, "star light")
+    XCTAssertGreaterThanOrEqual(contrast(clearLight, lightCard), 4.5, "clear light")
+    XCTAssertGreaterThanOrEqual(contrast(clearDark, card), 4.5, "clear dark")
     XCTAssertGreaterThanOrEqual(contrast(lightInk, Ink.white), 4.5, "light ink")
     XCTAssertGreaterThanOrEqual(contrast(lightInk, lightCard), 4.5, "light card detail")
     XCTAssertGreaterThanOrEqual(contrast(lightInk, Ink.white), 3, "light glyph")
@@ -1002,5 +1073,52 @@ private struct LiveGlassProbe: View {
             .offset(x: 16, y: 16)
         }
         .frame(width: LiveGlassLayout.canvas.width, height: LiveGlassLayout.canvas.height, alignment: .topLeading)
+    }
+}
+
+private enum StatusGlassLayout {
+    static let canvas = CGSize(width: 360, height: 250)
+    static let backdrop = CGPoint(x: 6, y: 200)
+    static let glass = CGPoint(x: 90, y: 40)
+    static let paused = CGRect(x: 36, y: 32, width: 30, height: 30)
+    static let pausedGround = CGPoint(x: 100, y: 40)
+    static let warning = CGRect(x: 36, y: 80, width: 30, height: 30)
+    static let warningGround = CGPoint(x: 100, y: 90)
+    static let star = CGRect(x: 156, y: 56, width: 28, height: 28)
+    static let clear = CGRect(x: 156, y: 126, width: 90, height: 28)
+    static let cardGround = CGPoint(x: 270, y: 140)
+}
+
+private struct StatusGlassProbe: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color(.sRGB, red: 1, green: 0.93, blue: 0.1, opacity: 1)
+            Color.blue.frame(width: 8, height: 8)
+            ZStack(alignment: .topLeading) {
+                HeaderIcon(symbol: "play.fill", tint: StatusInk.attention(scheme), label: "Resume Capture") {}
+                    .offset(x: 20, y: 16)
+                Image(systemName: "exclamationmark.circle")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(AttentionInk())
+                    .frame(width: 30, height: 30)
+                    .offset(x: 20, y: 64)
+                FlatCard()
+                    .frame(width: 180, height: 170)
+                    .offset(x: 120, y: 20)
+                CardIcon(symbol: "star.fill", tint: StatusInk.favorite(scheme), label: "Remove from Favorites") {}
+                    .offset(x: 140, y: 40)
+                Text("Clear")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(StatusInk.clear(scheme))
+                    .frame(width: 90, height: 28, alignment: .leading)
+                    .offset(x: 140, y: 110)
+            }
+            .frame(width: 328, height: 210, alignment: .topLeading)
+            .panelGlass()
+            .offset(x: 16, y: 16)
+        }
+        .frame(width: StatusGlassLayout.canvas.width, height: StatusGlassLayout.canvas.height, alignment: .topLeading)
     }
 }

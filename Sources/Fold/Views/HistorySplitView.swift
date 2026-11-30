@@ -53,6 +53,8 @@ struct HistorySplitView: View {
     var boardOverride: UUID? = nil
     var showsCardFill = true
     var frameStore: FrameStore? = nil
+    var panelDismissal: PanelDismissal? = nil
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.hoverRequest) private var hoverRequest
     @Environment(\.hoverMirror) private var hoverMirror
     @State private var hoveredID: UUID?
@@ -163,11 +165,15 @@ struct HistorySplitView: View {
         }
         .onChange(of: store.openCount) { _, _ in
             clearHover()
+            creatingBoard = false
         }
         .onChange(of: store.createBoardRequest) { _, _ in
             guard interactive else { return }
             boardName = ""
             creatingBoard = true
+        }
+        .onChange(of: creatingBoard) { _, open in
+            panelDismissal?.setBoardPopover(open)
         }
         .sheet(item: $clipToRename) { clip in
             VStack(alignment: .leading, spacing: 12) {
@@ -234,12 +240,12 @@ struct HistorySplitView: View {
                     .frame(maxWidth: 180)
             } else if store.captureDenied || !store.shortcutAvailable {
                 Image(systemName: "exclamationmark.circle")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(AttentionInk())
                     .accessibilityLabel(store.captureDenied ? "Clipboard access denied" : "Shortcut unavailable")
             }
             search
                 .reportFrame("search")
-            HeaderIcon(symbol: store.paused ? "play.fill" : "pause.fill", tint: store.paused ? .orange : nil, label: store.paused ? "Resume Capture" : "Pause Capture") {
+            HeaderIcon(symbol: store.paused ? "play.fill" : "pause.fill", tint: store.paused ? StatusInk.attention(scheme) : nil, label: store.paused ? "Resume Capture" : "Pause Capture") {
                 guard interactive else { return }
                 store.paused.toggle()
             }

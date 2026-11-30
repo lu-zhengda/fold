@@ -259,7 +259,7 @@ struct FoldSettingsView: View {
                                 .foregroundStyle(GlassInk.readable)
                             Button("Clear") { store.clearUnpinned() }
                                 .buttonStyle(.plain)
-                                .foregroundStyle(Color.red)
+                                .foregroundStyle(ClearInk())
                                 .accessibilityLabel("Clear")
                         }
                     }

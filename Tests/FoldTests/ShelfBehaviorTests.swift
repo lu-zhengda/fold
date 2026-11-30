@@ -83,6 +83,53 @@ final class ShelfBehaviorTests: XCTestCase {
     }
 
     @MainActor
+    func testCreatingAPinboardKeepsTheShelfOpen() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = try Library(folder: folder)
+        let store = ShelfStore(library: library)
+        let dismissal = PanelDismissal()
+        var now = Date()
+        dismissal.clock = { now }
+        let far = CGPoint(x: 8, y: 8)
+        dismissal.setBoardPopover(true)
+        XCTAssertTrue(dismissal.shouldKeepPanel(reason: .resign, click: nil, windows: []))
+        XCTAssertTrue(dismissal.shouldKeepPanel(reason: .outsideClick, click: far, windows: []))
+        XCTAssertFalse(dismissal.shouldKeepPanel(reason: .otherApp, click: nil, windows: []))
+        dismissal.setBoardPopover(false)
+        XCTAssertFalse(dismissal.boardPopover)
+        XCTAssertTrue(dismissal.shouldKeepPanel(reason: .resign, click: nil, windows: []), "closing the new-board popover must leave the shelf up")
+        now = now.addingTimeInterval(1)
+        XCTAssertFalse(dismissal.shouldKeepPanel(reason: .resign, click: nil, windows: []))
+        dismissal.setBoardPopover(true)
+        XCTAssertTrue(store.createBoard(named: "Routes"))
+        dismissal.setBoardPopover(false)
+        let created = try XCTUnwrap(store.history.boards.last)
+        XCTAssertEqual(created.name, "Routes")
+        XCTAssertEqual(store.boardID, created.id)
+        XCTAssertTrue(dismissal.shouldKeepPanel(reason: .resign, click: nil, windows: []))
+        XCTAssertTrue(dismissal.shouldKeepPanel(reason: .outsideClick, click: far, windows: []))
+        XCTAssertFalse(dismissal.shouldKeepPanel(reason: .otherApp, click: nil, windows: []))
+        now = now.addingTimeInterval(1)
+        XCTAssertFalse(dismissal.shouldKeepPanel(reason: .resign, click: nil, windows: []))
+        XCTAssertFalse(dismissal.shouldKeepPanel(reason: .outsideClick, click: far, windows: []))
+        let popover = AppWindowFrame(visible: true, frame: CGRect(x: 400, y: 400, width: 260, height: 140))
+        let inside = CGPoint(x: 480, y: 460)
+        XCTAssertTrue(dismissal.shouldKeepPanel(reason: .outsideClick, click: inside, windows: [popover]))
+        XCTAssertFalse(dismissal.shouldKeepPanel(reason: .outsideClick, click: far, windows: [popover]))
+        let hidden = AppWindowFrame(visible: false, frame: CGRect(x: 0, y: 0, width: 800, height: 800))
+        XCTAssertFalse(dismissal.shouldKeepPanel(reason: .outsideClick, click: CGPoint(x: 20, y: 20), windows: [hidden]))
+        let app = try sourceText(named: "App/FoldApp.swift")
+        XCTAssertTrue(app.contains("shouldKeepPanel(reason: .resign"))
+        XCTAssertTrue(app.contains("shouldKeepPanel(reason: .outsideClick"))
+        let history = try sourceText(named: "Views/HistorySplitView.swift")
+        XCTAssertTrue(history.contains("panelDismissal?.setBoardPopover(open)"))
+        XCTAssertTrue(history.contains("store.createBoard(named: newName)"))
+        dismissal.reset()
+        XCTAssertFalse(dismissal.shouldKeepPanel(reason: .resign, click: nil, windows: []))
+    }
+
+    @MainActor
     func testClearUnpinnedDropsOnlyUnpinnedClips() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

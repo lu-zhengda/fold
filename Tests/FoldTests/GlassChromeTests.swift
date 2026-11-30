@@ -1292,7 +1292,6 @@ private final class HiddenGlassWindow {
         )
         panel.isReleasedWhenClosed = false
         panel.ignoresMouseEvents = true
-        panel.setFrameOrigin(NSPoint(x: -20000, y: -20000))
         let controller = NSHostingController(rootView: root)
         controller.sizingOptions = []
         controller.view.frame = NSRect(origin: .zero, size: size)
@@ -1309,6 +1308,7 @@ private final class HiddenGlassWindow {
     }
 
     func layoutExplicitly(scheme: ColorScheme? = nil) {
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
         window.isOpaque = false
         window.backgroundColor = .clear
         let bounds = NSRect(origin: .zero, size: window.contentView?.bounds.size ?? host.view.frame.size)

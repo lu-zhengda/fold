@@ -143,15 +143,14 @@ final class ShelfBehaviorTests: XCTestCase {
         XCTAssertEqual(created.name, "Routes")
         XCTAssertEqual(store.boardID, created.id)
         XCTAssertEqual(store.searchFocusRequest, focus)
-        XCTAssertFalse(search.acceptsFirstResponder)
-        let editing = search.acceptsFirstResponder
-        XCTAssertEqual(shortcut("n", flags: .command, state: editing ? .editing : []), .newPinboard)
+        XCTAssertTrue(search.refusesFirstResponder)
+        XCTAssertEqual(shortcut("n", flags: .command, state: []), .newPinboard)
         XCTAssertNil(shortcut("n", flags: .command, state: .editing))
         XCTAssertNil(shortcut("1", flags: .command, state: .editing))
         let history = try sourceText(named: "Views/HistorySplitView.swift")
         XCTAssertTrue(history.contains("ShelfKeyboard.restoreAfterBoardCreation"))
         let field = try sourceText(named: "Views/ShelfSearchField.swift")
-        XCTAssertTrue(field.contains("allowsKeyViewFocus"))
+        XCTAssertTrue(field.contains("refusesFirstResponder = true"))
     }
 
     @MainActor

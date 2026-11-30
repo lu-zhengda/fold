@@ -8,18 +8,24 @@ enum ShelfKeyboard {
 }
 
 final class ShelfSearchTextField: NSTextField {
-    var allowsKeyViewFocus = false
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        refusesFirstResponder = true
+    }
 
-    override var acceptsFirstResponder: Bool { allowsKeyViewFocus }
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        refusesFirstResponder = true
+    }
 
     override func mouseDown(with event: NSEvent) {
-        allowsKeyViewFocus = true
+        refusesFirstResponder = false
         super.mouseDown(with: event)
     }
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned { allowsKeyViewFocus = false }
+        if resigned { refusesFirstResponder = true }
         return resigned
     }
 }
@@ -54,10 +60,10 @@ struct ShelfSearchField: NSViewRepresentable {
         if field.stringValue != query { field.stringValue = query }
         guard coordinator.lastFocusRequest != focusRequest else { return }
         coordinator.lastFocusRequest = focusRequest
-        field.allowsKeyViewFocus = true
+        field.refusesFirstResponder = false
         DispatchQueue.main.async {
             guard let window = field.window else { return }
-            field.allowsKeyViewFocus = true
+            field.refusesFirstResponder = false
             window.makeFirstResponder(field)
             field.currentEditor()?.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
         }

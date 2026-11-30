@@ -40,15 +40,17 @@ The script builds and opens `dist/Fold.app`. You can open the bundle directly on
 - Right-click a clip and choose **Rename Clip…** to give it a searchable name. Clear the name to restore the original title.
 - Press **Command–D** to add the selected clip to Favorites. Press it again to remove that clip from Favorites.
 - Press **Delete (⌫)** or click the trash button to remove the selected clip from history and its pinboards. For file and folder clips, the originals stay in Finder.
-- For one-step pasting, choose **••• → Enable Automatic Insertion** and grant Fold Accessibility access in System Settings. Fold will send Command–V to the previous app when you choose a clip.
-- Right-click a clip and choose **Pinboards** to save it to Favorites or another board. Choose **••• → New Pinboard** to create a board. Use the **History** menu to switch boards.
-- Press **Escape** to clear a search or close the shelf. Use the **•••** menu to pause capture, clear unpinned history, or quit.
+- For one-step pasting, turn on **Auto Paste** in Settings and grant Fold Accessibility access in System Settings. Fold will send Command–V to the previous app when you choose a clip. The shelf button shows **Copy** when automatic insertion is off.
+- The board bar lists History, Favorites, each pinboard, and **+**. **+** adds a pinboard. Right-click a clip and choose **Pinboards** to save it to a board. Press **Command–1** through **Command–9** to switch boards, or **Command–N** to add one. The bar scrolls sideways when there are many boards.
+- Press **Pause** in the shelf header to pause capture. Press **Escape** to clear a search, leave the search field, or hide the shelf. Press **Command–Q**, or choose **Quit Fold** from the menu bar icon, to quit.
 
 ## Settings
 
-Open **••• → Settings…** on the shelf, or right-click the menu bar icon and choose **Settings…**.
+Open the gear in the shelf header, press **Command–Comma**, or right-click the menu bar icon and choose **Settings…**.
 
-- **Start at login** registers Fold with macOS. If approval is required, use the Login Items button in Settings.
+- **General** includes start at login, the shortcut, Auto Paste, and updates. **Start at login** registers Fold with macOS. If approval is required, use the Login Items button in Settings.
+- **Capture** turns capture on or off and clears unpinned history. **Clear** removes those clips immediately.
+- **Pinboards** adds and removes boards. Removing a board asks for confirmation. The page shows a full-size glass preview of the selected board.
 - **Check for Updates…** checks the latest stable release immediately. If an update is available, you can review and install it.
 - **Automatically install updates** lets Fold check periodically and install signed updates when it can safely restart. The switch is off by default. If you enabled only automatic checks in Fold 1.2.0, use **Check for Updates…** to check manually after upgrading.
 

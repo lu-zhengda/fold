@@ -1,16 +1,5 @@
 import SwiftUI
 
-struct ShelfMaterial: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .popover
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
-
 extension ClipKind {
     var title: String {
         switch self {
@@ -25,6 +14,12 @@ extension Clip {
         if let customName { return customName }
         if kind == .link && !detail.isEmpty { return detail }
         return preview.split(whereSeparator: \.isNewline).first.map { String($0.prefix(160)) } ?? kind.title
+    }
+
+    var ageText: String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for: date, relativeTo: Date())
     }
 
     var swatch: Color {

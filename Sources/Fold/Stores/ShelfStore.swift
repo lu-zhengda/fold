@@ -19,6 +19,7 @@ final class ShelfStore: ObservableObject {
             UserDefaults.standard.set(paused, forKey: "capturePaused")
         }
     }
+    @Published var createBoardRequest = 0
     private var library: Library?
     /// Set only for `--library-folder`. Lets the smoke check capture even if
     /// the developer has paused capture, without writing that preference.
@@ -27,10 +28,19 @@ final class ShelfStore: ObservableObject {
     private var timer: Timer?
     private var noticeID = UUID()
 
-    var visible: [Clip] {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    init() {}
+
+    init(library: Library) {
+        self.library = library
+        history = library.history
+    }
+
+    var visible: [Clip] { clips(matching: boardID, query: query) }
+
+    func clips(matching board: UUID?, query rawQuery: String) -> [Clip] {
+        let term = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         return history.clips.filter { clip in
-            (boardID.map { clip.boards.contains($0) } ?? true) && clip.matches(term)
+            (board.map { clip.boards.contains($0) } ?? true) && clip.matches(term)
         }
     }
     var selected: Clip? { visible.first { $0.id == selection } ?? visible.first }
@@ -131,6 +141,48 @@ final class ShelfStore: ObservableObject {
             history = library.history
         } catch { message("Couldn’t save changes. \(error.localizedDescription)") }
     }
+
+    func canCreateBoard(named name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && !history.boards.contains { $0.name.localizedCaseInsensitiveCompare(trimmed) == .orderedSame }
+    }
+
+    @discardableResult
+    func createBoard(named name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canCreateBoard(named: trimmed) else { return false }
+        let board = Board(id: UUID(), name: trimmed)
+        change { $0.boards.append(board) }
+        guard history.boards.contains(where: { $0.id == board.id }) else { return false }
+        boardID = board.id
+        return true
+    }
+
+    func removeBoard(_ id: UUID) {
+        guard id != Board.favorites.id else { return }
+        change {
+            $0.boards.removeAll { $0.id == id }
+            for index in $0.clips.indices { $0.clips[index].boards.remove(id) }
+        }
+        if boardID == id { boardID = nil }
+    }
+
+    func clearUnpinned() {
+        change { $0.clips.removeAll { $0.boards.isEmpty } }
+    }
+
+    func selectBoard(number: Int) {
+        guard (1...9).contains(number) else { return }
+        if number == 1 {
+            boardID = nil
+            return
+        }
+        let index = number - 2
+        guard history.boards.indices.contains(index) else { return }
+        boardID = history.boards[index].id
+    }
+
+    func requestNewBoard() { createBoardRequest += 1 }
 
     func toggle(_ clip: Clip, on board: Board) {
         change {

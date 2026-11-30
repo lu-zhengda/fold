@@ -347,7 +347,7 @@ final class GlassChromeTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(star, 3, "star \(scheme) \(star)")
         }
         for scheme in [ColorScheme.dark, ColorScheme.light] {
-            let shot = try captureSettingsClear(scheme)
+            let shot = try capture(SettingsClearProbe(), size: SettingsClearLayout.canvas, scheme: scheme)
             let card = try XCTUnwrap(pixel(shot, SettingsClearLayout.cardGround), "\(scheme)")
             let clear = maxContrast(shot, in: SettingsClearLayout.clear, against: card)
             print("settings clear contrast \(scheme) \(String(format: "%.2f", clear))")
@@ -1132,9 +1132,11 @@ private enum SettingsClearLayout {
 }
 
 private struct SettingsClearProbe: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color(nsColor: .windowBackgroundColor)
+            Color(.sRGB, red: scheme == .dark ? 0.12 : 0.95, green: scheme == .dark ? 0.12 : 0.95, blue: scheme == .dark ? 0.12 : 0.95, opacity: 1)
             Color.blue.frame(width: 8, height: 8)
             FlatCard(radius: 14)
                 .frame(width: 240, height: 88)
@@ -1147,20 +1149,4 @@ private struct SettingsClearProbe: View {
         }
         .frame(width: SettingsClearLayout.canvas.width, height: SettingsClearLayout.canvas.height, alignment: .topLeading)
     }
-}
-
-@MainActor
-private func captureSettingsClear(_ scheme: ColorScheme) throws -> Shot {
-    let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
-    var shot: Shot?
-    var caught: Error?
-    appearance?.performAsCurrentDrawingAppearance {
-        do {
-            shot = try capture(SettingsClearProbe(), size: SettingsClearLayout.canvas, scheme: scheme)
-        } catch {
-            caught = error
-        }
-    }
-    if let caught { throw caught }
-    return try XCTUnwrap(shot)
 }

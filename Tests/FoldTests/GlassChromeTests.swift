@@ -919,7 +919,7 @@ private func captureWindowTwice<V: View>(_ view: V, size: CGSize, scheme: ColorS
         defer { host.close() }
         host.layoutExplicitly(scheme: scheme)
         let first = try windowShot(host, size: size, note: note)
-        RunLoop.current.run(mode: .common, before: Date().addingTimeInterval(0.05))
+        pump(0.05)
         host.layoutExplicitly(scheme: scheme)
         let later = try windowShot(host, size: size, note: "\(note) later")
         return (first, later)
@@ -942,7 +942,6 @@ private func windowShot(_ host: HiddenGlassWindow, size: CGSize, note: String) t
     return Shot(rep: rep, scale: width / size.width, flipY: blueAtBottom(rep), size: size)
 }
 
-@MainActor
 private func withinGlassLimit<T>(_ seconds: TimeInterval = 20, note: String, _ body: () throws -> T) rethrows -> T {
     let deadline = GlassDeadline(seconds, note: note)
     defer { deadline.end() }
@@ -1115,8 +1114,10 @@ private func renderPlate(pressed: Bool, scheme: ColorScheme) throws -> PlateRead
 }
 
 private func settle() {
-    for _ in 0..<6 {
-        RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.03))
+    withinGlassLimit(note: "settle") {
+        for _ in 0..<6 {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.03))
+        }
     }
 }
 
@@ -1136,7 +1137,9 @@ private func slice(_ text: String, from start: String, until end: String) throws
 }
 
 private func pump(_ seconds: TimeInterval) {
-    RunLoop.current.run(mode: .common, before: Date().addingTimeInterval(seconds))
+    withinGlassLimit(note: "pump") {
+        RunLoop.current.run(mode: .common, before: Date().addingTimeInterval(seconds))
+    }
 }
 
 private func ink(_ rgb: AccentRGB) -> Ink {
@@ -1302,9 +1305,11 @@ private final class HiddenGlassWindow {
     }
 
     func settle() {
-        pump(0.06)
-        host.view.layoutSubtreeIfNeeded()
-        pump(0.06)
+        withinGlassLimit(note: "window settle") {
+            pump(0.06)
+            host.view.layoutSubtreeIfNeeded()
+            pump(0.06)
+        }
     }
 
     func layoutExplicitly(scheme: ColorScheme? = nil) {

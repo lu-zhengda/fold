@@ -90,6 +90,24 @@ final class FoldSettings: ObservableObject {
     }
 }
 
+enum SettingsChrome {
+    static let sidebar: CGFloat = 200
+    static let divider: CGFloat = 1
+    static let pagePadding: CGFloat = 24
+    static let listWidth: CGFloat = 280
+    static let columnSpacing: CGFloat = 24
+    static let margin: CGFloat = 16
+    static let minHeight: CGFloat = 640
+    static let previewScaleFloor: CGFloat = 0.8
+    static let wallpaperBleed: CGFloat = 8
+    static var previewOrigin: CGFloat {
+        sidebar + divider + pagePadding + listWidth + columnSpacing
+    }
+    static var minWidth: CGFloat {
+        previewOrigin + Metrics.panelWidth * previewScaleFloor + wallpaperBleed + margin
+    }
+}
+
 struct FoldSettingsView: View {
     @ObservedObject var settings: FoldSettings
     @ObservedObject var store: ShelfStore
@@ -119,7 +137,7 @@ struct FoldSettingsView: View {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(minWidth: 960, minHeight: 640)
+        .frame(minWidth: SettingsChrome.minWidth, minHeight: SettingsChrome.minHeight)
         .coordinateSpace(name: "settings-canvas")
         .onAppear {
             settings.refreshLoginStatus()
@@ -144,7 +162,7 @@ struct FoldSettingsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 16)
-        .frame(width: 200)
+        .frame(width: SettingsChrome.sidebar)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Color.primary.opacity(0.04))
     }
@@ -273,7 +291,7 @@ struct FoldSettingsView: View {
     }
 
     private var pinboards: some View {
-        HStack(alignment: .top, spacing: 24) {
+        HStack(alignment: .top, spacing: SettingsChrome.columnSpacing) {
             VStack(alignment: .leading, spacing: 12) {
                 card {
                     if store.history.boards.isEmpty {
@@ -304,7 +322,7 @@ struct FoldSettingsView: View {
                         .disabled(selectedBoardID == nil || selectedBoardID == Board.favorites.id)
                 }
             }
-            .frame(width: 280, alignment: .topLeading)
+            .frame(width: SettingsChrome.listWidth, alignment: .topLeading)
             .reportFrame("pinboard-list", space: "settings-canvas")
             PinboardPreview(
                 store: store,
@@ -314,7 +332,7 @@ struct FoldSettingsView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(24)
+        .padding(SettingsChrome.pagePadding)
         .alert("Remove this pinboard?", isPresented: $confirmRemove) {
             Button("Cancel", role: .cancel) {}
             Button("Remove pinboard", role: .destructive) {
@@ -392,24 +410,73 @@ private struct PinboardPreview: View {
 
     var body: some View {
         GeometryReader { geo in
-            let scale = min(1, min(max(geo.size.width, 1) / Metrics.panelWidth, max(geo.size.height, 1) / Metrics.panelHeight))
-            let fitted = CGSize(width: Metrics.panelWidth * scale, height: Metrics.panelHeight * scale)
-            HistorySplitView(
-                store: store,
-                canPaste: canPaste,
-                interactive: false,
-                usesBoardOverride: true,
-                boardOverride: boardID,
-                frameStore: frameStore
+            let fit = min(
+                max(geo.size.width, 1) / Metrics.panelWidth,
+                max(geo.size.height, 1) / Metrics.panelHeight
             )
-            .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
-            .scaleEffect(scale, anchor: .topLeading)
+            let scale = min(1, max(SettingsChrome.previewScaleFloor, fit))
+            let fitted = CGSize(width: Metrics.panelWidth * scale, height: Metrics.panelHeight * scale)
+            ZStack(alignment: .topLeading) {
+                PreviewWallpaper()
+                    .frame(
+                        width: fitted.width + SettingsChrome.wallpaperBleed,
+                        height: fitted.height + SettingsChrome.wallpaperBleed
+                    )
+                HistorySplitView(
+                    store: store,
+                    canPaste: canPaste,
+                    interactive: false,
+                    usesBoardOverride: true,
+                    boardOverride: boardID,
+                    frameStore: frameStore
+                )
+                .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(width: fitted.width, height: fitted.height, alignment: .topLeading)
+                .allowsHitTesting(false)
+                .focusable(false)
+                .accessibilityLabel("Panel preview")
+                .reportFrame("pinboard-preview", space: "settings-canvas")
+            }
             .frame(width: fitted.width, height: fitted.height, alignment: .topLeading)
-            .allowsHitTesting(false)
-            .focusable(false)
-            .accessibilityLabel("Panel preview")
-            .reportFrame("pinboard-preview", space: "settings-canvas")
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+    }
+}
+
+private struct PreviewWallpaper: View {
+    private static let radius: CGFloat = 34
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+                .fill(LinearGradient(
+                    stops: [
+                        .init(color: Self.color(0.36, 0.64, 0.96), location: 0),
+                        .init(color: Self.color(0.98, 0.64, 0.42), location: 0.48),
+                        .init(color: Self.color(0.42, 0.78, 0.60), location: 1)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ))
+            RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+                .fill(LinearGradient(
+                    colors: [Self.color(0.92, 0.46, 0.70), Self.color(0.92, 0.46, 0.70).opacity(0)],
+                    startPoint: .top,
+                    endPoint: .center
+                ))
+            RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+                .fill(EllipticalGradient(
+                    colors: [Self.color(0.98, 0.84, 0.40), Self.color(0.98, 0.84, 0.40).opacity(0)],
+                    center: .bottomLeading,
+                    startRadiusFraction: 0,
+                    endRadiusFraction: 0.75
+                ))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
+    }
+
+    private static func color(_ red: Double, _ green: Double, _ blue: Double) -> Color {
+        Color(.sRGB, red: red, green: green, blue: blue, opacity: 1)
     }
 }

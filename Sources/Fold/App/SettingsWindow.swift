@@ -41,7 +41,7 @@ final class SettingsWindowPresenter: NSObject, NSWindowDelegate {
         window.toolbar = nil
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.moveToActiveSpace]
-        window.contentMinSize = NSSize(width: 960, height: 640)
+        window.contentMinSize = NSSize(width: SettingsChrome.minWidth, height: SettingsChrome.minHeight)
         window.contentView = host
         window.delegate = self
         window.center()

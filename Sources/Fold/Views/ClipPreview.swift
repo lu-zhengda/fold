@@ -25,8 +25,9 @@ struct ClipCard: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(16)
             HStack(spacing: Metrics.labelGap) {
-                SourceIcon(bundleID: clip.sourceBundleID)
-                    .frame(width: 22, height: 22)
+                if AppIcon.image(for: clip.sourceBundleID) != nil {
+                    SourceIcon(bundleID: clip.sourceBundleID)
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     WordFitText(text: clip.listTitle, emphasized: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -173,15 +174,12 @@ struct SourceIcon: View {
     var bundleID: String?
 
     var body: some View {
-        Group {
-            if let image = AppIcon.image(for: bundleID) {
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-            } else {
-                Color.clear
-            }
+        if let image = AppIcon.image(for: bundleID) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: 22, height: 22)
         }
     }
 }

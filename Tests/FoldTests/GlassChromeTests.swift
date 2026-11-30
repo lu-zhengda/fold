@@ -426,8 +426,8 @@ final class GlassChromeTests: XCTestCase {
                 store: made.store,
                 initialPage: .pinboards
             )
-            .frame(width: 1100, height: 720)
-            let shot = try capture(view, size: CGSize(width: 1100, height: 720), scheme: scheme)
+            .frame(width: 1420, height: 740)
+            let shot = try capture(view, size: CGSize(width: 1420, height: 740), scheme: scheme)
             XCTAssertGreaterThan(shot.rep.pixelsWide, 1000, "\(scheme)")
             XCTAssertGreaterThan(shot.rep.pixelsHigh, 600, "\(scheme)")
             let chrome = try XCTUnwrap(pixel(shot, CGPoint(x: 40, y: 40)), "\(scheme)")
@@ -457,7 +457,7 @@ final class GlassChromeTests: XCTestCase {
         XCTAssertTrue(window.styleMask.contains(.resizable))
         XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
         XCTAssertTrue(window.collectionBehavior.contains(.moveToActiveSpace))
-        XCTAssertEqual(window.contentMinSize, NSSize(width: 960, height: 640))
+        XCTAssertEqual(window.contentMinSize, NSSize(width: SettingsChrome.minWidth, height: SettingsChrome.minHeight))
         XCTAssertEqual(NSApp.activationPolicy(), .regular)
         XCTAssertFalse(window.isReleasedWhenClosed)
         presenter.show(settings: settings, store: made.store, enablePaste: {})
@@ -493,10 +493,21 @@ final class GlassChromeTests: XCTestCase {
             scheme: .light
         )
         let ground = try XCTUnwrap(pixel(shot, FooterLayout.ground))
-        let slot = iconReading(shot, in: FooterLayout.icon, against: ground)
-        XCTAssertEqual(slot.filled, 0, "unknown bundle draws a placeholder")
-        let title = iconReading(shot, in: FooterLayout.title, against: ground)
+        let title = iconReading(shot, in: CGRect(x: 8, y: 12, width: 160, height: 16), against: ground)
         XCTAssertGreaterThan(title.filled, 8, "footer label did not lay out")
+        var leftmost = FooterLayout.canvas.width
+        var y = CGFloat(10)
+        while y < 30 {
+            var x = CGFloat(4)
+            while x < 80 {
+                if let color = pixel(shot, CGPoint(x: x, y: y)), channelDelta(color, ground) > 18 {
+                    leftmost = min(leftmost, x)
+                }
+                x += 1
+            }
+            y += 1
+        }
+        XCTAssertLessThan(leftmost, 18, "missing icon still indents the title")
     }
 
     @MainActor
@@ -520,7 +531,10 @@ final class GlassChromeTests: XCTestCase {
         XCTAssertFalse(field.isEditable, "search can edit")
         XCTAssertNil(field.currentEditor(), "search is editing")
         XCTAssertFalse(focusHost.window.firstResponder === field, "search is first responder")
-        let sizes = [CGSize(width: 1420, height: 740), CGSize(width: 960, height: 640)]
+        let sizes = [
+            CGSize(width: 1420, height: 740),
+            CGSize(width: SettingsChrome.minWidth, height: SettingsChrome.minHeight)
+        ]
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             for size in sizes {
                 let made = try makeStore(clips: [loose, pinned])
@@ -528,7 +542,7 @@ final class GlassChromeTests: XCTestCase {
                 made.store.boardID = Board.favorites.id
                 let frames = FrameStore()
                 let settings = FoldSettings()
-                let view = pinboardProbe(settings: settings, store: made.store, frames: frames, size: size)
+                let view = PinboardProbe(settings: settings, store: made.store, frames: frames, size: size)
                 let mode = scheme == .dark ? "dark" : "light"
                 layoutWindow(view, size: size, scheme: scheme, note: "pinboard frames \(Int(size.width)) \(mode)")
                 let shot = try capture(view, size: size, scheme: scheme)
@@ -543,15 +557,24 @@ final class GlassChromeTests: XCTestCase {
                 XCTAssertLessThanOrEqual(preview.maxX, size.width - 16, "trailing \(scheme) \(preview.maxX)")
                 XCTAssertLessThanOrEqual(preview.maxY, size.height - 16, "bottom \(scheme)")
                 XCTAssertGreaterThan(search.width, 40, "search \(scheme)")
-                let backdrop = try XCTUnwrap(pixel(shot, CGPoint(x: size.width - 12, y: 12)), "backdrop \(scheme)")
                 let scale = preview.width / Metrics.panelWidth
-                let glassPoint = CGPoint(x: preview.minX + 6 * scale, y: preview.minY + 90 * scale)
-                let glass = try XCTUnwrap(pixel(shot, glassPoint), "glass \(scheme)")
-                print("pinboard glass \(scheme) \(Int(size.width)) \(String(format: "%.2f %.2f %.2f", glass.red, glass.green, glass.blue)) backdrop \(String(format: "%.2f %.2f %.2f", backdrop.red, backdrop.green, backdrop.blue))")
-                XCTAssertGreaterThan(channelDelta(glass, backdrop), 10, "glass did not draw \(scheme)")
-                let warmth: CGFloat = scheme == .dark ? 0.04 : 0.08
-                XCTAssertGreaterThan(glass.red - glass.blue, warmth, "flat fill \(scheme)")
-                XCTAssertGreaterThan(channelDelta(glass, Ink.white), 8, "flat white \(scheme)")
+                XCTAssertGreaterThanOrEqual(scale, SettingsChrome.previewScaleFloor, "scale \(scheme) \(size.width)")
+                let page = try XCTUnwrap(pixel(shot, CGPoint(x: 300, y: 200)), "page \(scheme)")
+                let interior = preview.insetBy(dx: 28, dy: 28)
+                let spread = try XCTUnwrap(colorSpread(shot, in: interior), "spread \(scheme)")
+                print("pinboard glass \(scheme) \(Int(size.width)) scale \(String(format: "%.3f", scale)) std \(String(format: "%.1f", spread.std)) mean \(rgb255(spread.mean)) page \(rgb255(page))")
+                XCTAssertGreaterThan(spread.std, 10, "flat glass \(scheme) \(size.width)")
+                XCTAssertGreaterThan(channelDelta(spread.mean, page), 20, "glass matches the window \(scheme) \(size.width)")
+                let chip = try XCTUnwrap(frames.frames["chip.history.label"], "chip \(scheme)")
+                let chipRect = panelRect(chip, in: preview, scale: scale)
+                let chipGround = try XCTUnwrap(pixel(shot, CGPoint(x: chipRect.midX, y: chipRect.minY - 5)), "chip ground \(scheme)")
+                let chipContrast = maxContrast(shot, in: chipRect, against: chipGround)
+                let title = try XCTUnwrap(frames.frames["card-title"], "title \(scheme)")
+                let titleRect = panelRect(title, in: preview, scale: scale)
+                let titleGround = try XCTUnwrap(pixel(shot, CGPoint(x: titleRect.maxX - 4, y: titleRect.midY)), "title ground \(scheme)")
+                let titleContrast = maxContrast(shot, in: titleRect, against: titleGround)
+                print("pinboard text \(scheme) \(Int(size.width)) chip \(String(format: "%.2f", chipContrast)) title \(String(format: "%.2f", titleContrast))")
+                XCTAssertGreaterThanOrEqual(min(chipContrast, titleContrast), 4.5, "preview text \(scheme) \(size.width)")
                 let searchRect = CGRect(
                     x: preview.minX + search.minX * scale,
                     y: preview.minY + search.minY * scale,
@@ -571,7 +594,6 @@ private enum FooterLayout {
     static let canvas = CGSize(width: 320, height: 56)
     static let ground = CGPoint(x: 2, y: 48)
     static let icon = CGRect(x: 8, y: 17, width: 22, height: 22)
-    static let title = CGRect(x: 38, y: 12, width: 160, height: 16)
 }
 
 private struct FooterProbe: View {
@@ -584,8 +606,9 @@ private struct FooterProbe: View {
             Color(.sRGB, red: 0.96, green: 0.96, blue: 0.96)
             Color.blue.frame(width: 6, height: 6)
             HStack(alignment: .center, spacing: Metrics.labelGap) {
-                SourceIcon(bundleID: bundleID)
-                    .frame(width: 22, height: 22)
+                if AppIcon.image(for: bundleID) != nil {
+                    SourceIcon(bundleID: bundleID)
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     WordFitText(text: title, emphasized: true)
                     WordFitText(text: meta, size: 11)
@@ -625,16 +648,79 @@ private func iconReading(_ shot: Shot, in rect: CGRect, against ground: Ink) -> 
     return IconReading(spread: max(maxLum - minLum, 0), filled: filled)
 }
 
-private func pinboardProbe(settings: FoldSettings, store: ShelfStore, frames: FrameStore, size: CGSize) -> some View {
-    ZStack(alignment: .topLeading) {
-        Color(.sRGB, red: 1, green: 0.93, blue: 0.1, opacity: 1)
-        FoldSettingsView(settings: settings, store: store, frameStore: frames, initialPage: .pinboards)
-            .frame(width: size.width, height: size.height)
+private struct PinboardProbe: View {
+    @Environment(\.colorScheme) private var scheme
+    var settings: FoldSettings
+    var store: ShelfStore
+    var frames: FrameStore
+    var size: CGSize
+
+    var body: some View {
+        let background = scheme == .dark
+            ? Color(.sRGB, red: 33.0 / 255, green: 32.0 / 255, blue: 32.0 / 255, opacity: 1)
+            : Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 1)
+        ZStack(alignment: .topLeading) {
+            background
+            FoldSettingsView(settings: settings, store: store, frameStore: frames, initialPage: .pinboards)
+                .frame(width: size.width, height: size.height)
+        }
+        .overlay(alignment: .topLeading) {
+            Color.blue.frame(width: 8, height: 8)
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
-    .overlay(alignment: .topLeading) {
-        Color.blue.frame(width: 8, height: 8)
+}
+
+private func panelRect(_ rect: CGRect, in preview: CGRect, scale: CGFloat) -> CGRect {
+    CGRect(
+        x: preview.minX + rect.minX * scale,
+        y: preview.minY + rect.minY * scale,
+        width: max(rect.width * scale, 1),
+        height: max(rect.height * scale, 1)
+    )
+}
+
+private func rgb255(_ color: Ink) -> String {
+    String(format: "%.0f %.0f %.0f", color.red * 255, color.green * 255, color.blue * 255)
+}
+
+private struct ColorSpread {
+    var mean: Ink
+    var std: CGFloat
+}
+
+private func colorSpread(_ shot: Shot, in rect: CGRect) -> ColorSpread? {
+    var red = CGFloat(0)
+    var green = CGFloat(0)
+    var blue = CGFloat(0)
+    var samples: [Ink] = []
+    var y = rect.minY
+    while y < rect.maxY {
+        var x = rect.minX
+        while x < rect.maxX {
+            if let color = pixel(shot, CGPoint(x: x, y: y)) {
+                samples.append(color)
+                red += color.red
+                green += color.green
+                blue += color.blue
+            }
+            x += 6
+        }
+        y += 6
     }
-    .frame(width: size.width, height: size.height, alignment: .topLeading)
+    guard samples.count > 8 else { return nil }
+    let count = CGFloat(samples.count)
+    let mean = Ink(red: red / count, green: green / count, blue: blue / count, alpha: 1)
+    var redVariance = CGFloat(0)
+    var greenVariance = CGFloat(0)
+    var blueVariance = CGFloat(0)
+    for color in samples {
+        redVariance += pow((color.red - mean.red) * 255, 2)
+        greenVariance += pow((color.green - mean.green) * 255, 2)
+        blueVariance += pow((color.blue - mean.blue) * 255, 2)
+    }
+    let std = max(sqrt(redVariance / count), sqrt(greenVariance / count), sqrt(blueVariance / count))
+    return ColorSpread(mean: mean, std: std)
 }
 
 private func textField(named label: String, in view: NSView?) -> NSTextField? {

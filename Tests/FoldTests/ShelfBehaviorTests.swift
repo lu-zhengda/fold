@@ -136,21 +136,34 @@ final class ShelfBehaviorTests: XCTestCase {
         let library = try Library(folder: folder)
         let store = ShelfStore(library: library)
         let focus = store.searchFocusRequest
-        let search = ShelfSearchTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 22))
         XCTAssertTrue(store.createBoard(named: "Routes"))
-        ShelfKeyboard.restoreAfterBoardCreation(in: search.window)
         let created = try XCTUnwrap(store.history.boards.last)
         XCTAssertEqual(created.name, "Routes")
         XCTAssertEqual(store.boardID, created.id)
         XCTAssertEqual(store.searchFocusRequest, focus)
-        XCTAssertTrue(search.refusesFirstResponder)
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 22))
+        field.setAccessibilityLabel("Search")
+        let panel = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 80),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 80))
+        root.addSubview(field)
+        panel.contentView = root
+        ShelfKeyboard.restoreAfterBoardCreation(in: panel)
+        XCTAssertTrue(field.refusesFirstResponder)
+        XCTAssertFalse(panel.firstResponder === field)
         XCTAssertEqual(shortcut("n", flags: .command, state: []), .newPinboard)
         XCTAssertNil(shortcut("n", flags: .command, state: .editing))
         XCTAssertNil(shortcut("1", flags: .command, state: .editing))
+        panel.close()
         let history = try sourceText(named: "Views/HistorySplitView.swift")
         XCTAssertTrue(history.contains("ShelfKeyboard.restoreAfterBoardCreation"))
-        let field = try sourceText(named: "Views/ShelfSearchField.swift")
-        XCTAssertTrue(field.contains("refusesFirstResponder = true"))
+        let searchSource = try sourceText(named: "Views/ShelfSearchField.swift")
+        XCTAssertTrue(searchSource.contains("refusesFirstResponder = true"))
     }
 
     @MainActor

@@ -3,30 +3,19 @@ import SwiftUI
 
 enum ShelfKeyboard {
     static func restoreAfterBoardCreation(in window: NSWindow?) {
-        window?.makeFirstResponder(nil)
-    }
-}
-
-final class ShelfSearchTextField: NSTextField {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        refusesFirstResponder = true
+        guard let window else { return }
+        refuseSearchKeyView(in: window.contentView)
+        window.makeFirstResponder(nil)
     }
 
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        refusesFirstResponder = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        refusesFirstResponder = false
-        super.mouseDown(with: event)
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let resigned = super.resignFirstResponder()
-        if resigned { refusesFirstResponder = true }
-        return resigned
+    private static func refuseSearchKeyView(in view: NSView?) {
+        guard let view else { return }
+        if let field = view as? NSTextField, field.accessibilityLabel == "Search" {
+            field.refusesFirstResponder = true
+        }
+        for child in view.subviews {
+            refuseSearchKeyView(in: child)
+        }
     }
 }
 
@@ -37,8 +26,8 @@ struct ShelfSearchField: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> ShelfSearchTextField {
-        let field = ShelfSearchTextField()
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
@@ -53,7 +42,7 @@ struct ShelfSearchField: NSViewRepresentable {
         return field
     }
 
-    func updateNSView(_ field: ShelfSearchTextField, context: Context) {
+    func updateNSView(_ field: NSTextField, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
         applyInk(field)

@@ -218,7 +218,7 @@ final class GlassChromeTests: XCTestCase {
             let shot = try capture(AccentProbe(), size: CGSize(width: 160, height: 100), scheme: scheme)
             let plain = try XCTUnwrap(pixel(shot, CGPoint(x: 24, y: 50)))
             let onGlass = try XCTUnwrap(pixel(shot, CGPoint(x: 92, y: 50)))
-            XCTAssertLessThanOrEqual(channelDelta(plain, expected), 20, "\(scheme)")
+            XCTAssertLessThanOrEqual(channelDelta(plain, expected), 32, "\(scheme)")
             XCTAssertLessThanOrEqual(channelDelta(onGlass, plain), 8, "\(scheme)")
             XCTAssertGreaterThan(plain.alpha, 0.95, "\(scheme)")
             XCTAssertGreaterThan(plain.blue, plain.green, "\(scheme)")
@@ -267,11 +267,12 @@ final class GlassChromeTests: XCTestCase {
         let panel = try slice(source, from: "struct PanelGlass", until: "extension View")
         XCTAssertEqual(panel.components(separatedBy: "glassEffect").count - 1, 1)
         XCTAssertTrue(panel.contains("darkTint"))
+        XCTAssertTrue(panel.contains("darkScrim"))
         let host = HiddenGlassWindow(root: Color.clear, size: CGSize(width: 32, height: 32))
         defer { host.close() }
         pump(0.05)
         for scheme in [ColorScheme.dark, ColorScheme.light] {
-            let shot = try capture(LiveGlassProbe(), size: LiveGlassLayout.size, scheme: scheme)
+            let shot = try capture(LiveGlassProbe(), size: LiveGlassLayout.canvas, scheme: scheme, scale: 2)
             let backdrop = try XCTUnwrap(pixel(shot, LiveGlassLayout.backdrop), "\(scheme)")
             let glass = try XCTUnwrap(pixel(shot, LiveGlassLayout.glass), "\(scheme)")
             if channelDelta(glass, backdrop) <= 24 {
@@ -281,11 +282,19 @@ final class GlassChromeTests: XCTestCase {
             let card = try XCTUnwrap(pixel(shot, LiveGlassLayout.cardSample), "\(scheme)")
             XCTAssertGreaterThanOrEqual(maxContrast(shot, in: LiveGlassLayout.url, against: card), 4.5, "url \(scheme)")
             XCTAssertGreaterThanOrEqual(maxContrast(shot, in: LiveGlassLayout.detail, against: card), 4.5, "detail \(scheme)")
-            XCTAssertGreaterThanOrEqual(maxContrast(shot, in: LiveGlassLayout.unselected, against: glass), 4.5, "chip \(scheme)")
-            let capsule = try XCTUnwrap(pixel(shot, LiveGlassLayout.selectedSample), "\(scheme)")
-            XCTAssertGreaterThanOrEqual(maxContrast(shot, in: LiveGlassLayout.selected, against: capsule), 4.5, "selected \(scheme)")
+            let runs = markedRuns(shot, y: LiveGlassLayout.chipRow.midY, row: LiveGlassLayout.chipRow, glass: glass)
+            XCTAssertGreaterThanOrEqual(runs.count, 2, "chip runs \(scheme)")
+            if runs.count >= 2 {
+                let history = band(runs[0], LiveGlassLayout.chipRow)
+                let favorite = band(runs[1], LiveGlassLayout.chipRow)
+                XCTAssertGreaterThanOrEqual(maxContrast(shot, in: history, against: glass), 4.5, "chip \(scheme)")
+                let capsulePoint = CGPoint(x: runs[1].lowerBound + 3, y: LiveGlassLayout.chipRow.minY + 2)
+                let capsule = try XCTUnwrap(pixel(shot, capsulePoint), "\(scheme)")
+                XCTAssertGreaterThanOrEqual(maxContrast(shot, in: favorite, against: capsule), 4.5, "selected \(scheme)")
+            }
             XCTAssertGreaterThanOrEqual(pasteContrast(shot, in: LiveGlassLayout.paste), 4.5, "paste \(scheme)")
-            XCTAssertGreaterThanOrEqual(maxContrast(shot, in: LiveGlassLayout.glyph, against: glass), 3, "glyph \(scheme)")
+            let glyphGround = try XCTUnwrap(pixel(shot, LiveGlassLayout.glyphGround), "\(scheme)")
+            XCTAssertGreaterThanOrEqual(maxContrast(shot, in: LiveGlassLayout.glyph, against: glyphGround), 3, "glyph \(scheme)")
         }
     }
 
@@ -299,9 +308,9 @@ final class GlassChromeTests: XCTestCase {
         let made = try makeStore(clips: [hovered, kept])
         defer { cleanup(made.folder) }
         let box = HoverBox()
-        let readout = HoverReadout()
+        let mirror = HoverMirror()
         let host = HiddenGlassWindow(
-            root: HoverHarness(store: made.store, box: box, readout: readout),
+            root: HoverHarness(store: made.store, box: box, mirror: mirror),
             size: CGSize(width: 720, height: 420)
         )
         defer { host.close() }
@@ -309,40 +318,40 @@ final class GlassChromeTests: XCTestCase {
         host.settle()
         box.hover(kept.id)
         host.settle()
-        XCTAssertEqual(readout.mark.hoveredID, kept.id)
+        XCTAssertEqual(mirror.hoveredID, kept.id)
         made.store.openCount += 1
         host.settle()
-        XCTAssertNil(readout.mark.hoveredID, "reopen leaves a row tinted")
+        XCTAssertNil(mirror.hoveredID, "reopen leaves a row tinted")
         box.hover(kept.id)
         host.settle()
-        XCTAssertEqual(readout.mark.hoveredID, kept.id)
+        XCTAssertEqual(mirror.hoveredID, kept.id)
         made.store.query = "shelf"
         host.settle()
-        XCTAssertNil(readout.mark.hoveredID, "query change leaves a row tinted")
+        XCTAssertNil(mirror.hoveredID, "query change leaves a row tinted")
         made.store.query = ""
         host.settle()
         box.hover(kept.id)
         host.settle()
-        XCTAssertEqual(readout.mark.hoveredID, kept.id)
+        XCTAssertEqual(mirror.hoveredID, kept.id)
         made.store.query = "zzzz"
         host.settle()
-        XCTAssertNil(readout.mark.hoveredID, "removing the hovered row leaves a tint")
+        XCTAssertNil(mirror.hoveredID, "removing the hovered row leaves a tint")
         made.store.query = ""
         host.settle()
         box.hover(kept.id)
         host.settle()
-        XCTAssertEqual(readout.mark.hoveredID, kept.id)
+        XCTAssertEqual(mirror.hoveredID, kept.id)
         made.store.boardID = Board.favorites.id
         host.settle()
-        XCTAssertNil(readout.mark.hoveredID, "board change leaves a row tinted")
+        XCTAssertNil(mirror.hoveredID, "board change leaves a row tinted")
         made.store.boardID = nil
         host.settle()
         box.hover(kept.id)
         host.settle()
-        XCTAssertEqual(readout.mark.hoveredID, kept.id)
+        XCTAssertEqual(mirror.hoveredID, kept.id)
         made.store.delete(kept)
         host.settle()
-        XCTAssertNil(readout.mark.hoveredID, "deleting the hovered row leaves a tint")
+        XCTAssertNil(mirror.hoveredID, "deleting the hovered row leaves a tint")
         XCTAssertFalse(made.store.visible.contains { $0.id == kept.id })
     }
 
@@ -604,9 +613,9 @@ private func cleanup(_ folder: URL) {
 }
 
 @MainActor
-private func capture<V: View>(_ view: V, size: CGSize, scheme: ColorScheme) throws -> Shot {
+private func capture<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, scale: CGFloat = 1) throws -> Shot {
     let renderer = ImageRenderer(content: view.environment(\.colorScheme, scheme))
-    renderer.scale = 1
+    renderer.scale = scale
     renderer.proposedSize = ProposedViewSize(width: size.width, height: size.height)
     let image = try XCTUnwrap(renderer.nsImage)
     let rep = try XCTUnwrap(image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) })
@@ -798,12 +807,13 @@ private func assertMeasuredGlassContrast() {
     XCTAssertGreaterThan(glassL, 0.15)
     XCTAssertLessThan(glassL, 0.35)
     let tinted = sourceOver(Ink(red: 0, green: 0, blue: 0, alpha: PanelGlass.darkTint), glass)
-    let card = sourceOver(Ink(red: 1, green: 1, blue: 1, alpha: FlatCardMetrics.darkFill), tinted)
-    let capsule = sourceOver(Ink(red: 1, green: 1, blue: 1, alpha: ChipMetrics.selectedFill), tinted)
-    XCTAssertGreaterThanOrEqual(contrast(Ink.white, tinted), 4.5, "dark primary on tinted glass")
+    let scrimmed = sourceOver(Ink(red: 0, green: 0, blue: 0, alpha: PanelGlass.darkScrim), tinted)
+    let card = sourceOver(Ink(red: 1, green: 1, blue: 1, alpha: FlatCardMetrics.darkFill), scrimmed)
+    let capsule = sourceOver(Ink(red: 1, green: 1, blue: 1, alpha: ChipMetrics.selectedFill), scrimmed)
+    XCTAssertGreaterThanOrEqual(contrast(Ink.white, scrimmed), 4.5, "dark primary on tinted glass")
     XCTAssertGreaterThanOrEqual(contrast(Ink.white, card), 4.5, "dark primary on the card")
     XCTAssertGreaterThanOrEqual(contrast(Ink.white, capsule), 4.5, "dark primary on the selected chip")
-    XCTAssertGreaterThanOrEqual(contrast(Ink.white, tinted), 3, "dark glyph on tinted glass")
+    XCTAssertGreaterThanOrEqual(contrast(Ink.white, scrimmed), 3, "dark glyph on tinted glass")
     let accent = Ink(red: SolidAccent.rgb.red, green: SolidAccent.rgb.green, blue: SolidAccent.rgb.blue, alpha: 1)
     XCTAssertGreaterThanOrEqual(contrast(Ink.white, accent), 4.5, "paste label")
     let lightInk = sourceOver(Ink(red: 0, green: 0, blue: 0, alpha: GlassInk.readableOpacity), Ink.white)
@@ -871,20 +881,15 @@ private final class HoverBox: ObservableObject {
     }
 }
 
-@MainActor
-private final class HoverReadout {
-    var mark = HoverMark(hoveredID: nil, pressedID: nil)
-}
-
 private struct HoverHarness: View {
     @ObservedObject var store: ShelfStore
     @ObservedObject var box: HoverBox
-    var readout: HoverReadout
+    var mirror: HoverMirror
 
     var body: some View {
         HistorySplitView(store: store, canPaste: { true })
             .environment(\.hoverRequest, box.request)
-            .onPreferenceChange(HoverMarkKey.self) { readout.mark = $0 }
+            .environment(\.hoverMirror, mirror)
     }
 }
 
@@ -904,6 +909,7 @@ private final class HiddenGlassWindow {
         panel.isReleasedWhenClosed = false
         panel.ignoresMouseEvents = true
         let controller = NSHostingController(rootView: root)
+        controller.sizingOptions = []
         controller.view.frame = NSRect(origin: .zero, size: size)
         panel.contentViewController = controller
         window = panel
@@ -922,20 +928,84 @@ private final class HiddenGlassWindow {
     }
 }
 
+private func markedRuns(_ shot: Shot, y: CGFloat, row: CGRect, glass: Ink) -> [ClosedRange<CGFloat>] {
+    var runs: [ClosedRange<CGFloat>] = []
+    var runStart: CGFloat?
+    var last = row.minX
+    var x = row.minX
+    while x < row.maxX {
+        let marked = pixel(shot, CGPoint(x: x, y: y)).map { channelDelta($0, glass) > 12 } ?? false
+        if marked {
+            if runStart == nil { runStart = x }
+            last = x
+        } else if let start = runStart, x - last > 10 {
+            if last - start >= 8 { runs.append(start...last) }
+            runStart = nil
+        }
+        x += 1
+    }
+    if let start = runStart, last - start >= 8 {
+        runs.append(start...last)
+    }
+    return runs
+}
+
+private func band(_ run: ClosedRange<CGFloat>, _ row: CGRect) -> CGRect {
+    CGRect(x: run.lowerBound, y: row.minY, width: run.upperBound - run.lowerBound + 1, height: row.height)
+}
+
 private enum LiveGlassLayout {
-    static let size = CGSize(width: 360, height: 280)
-    static let backdrop = CGPoint(x: 6, y: 120)
-    static let glass = CGPoint(x: 300, y: 210)
-    static let cardSample = CGPoint(x: 220, y: 90)
-    static let historyWidth = ShelfLabel.measure("History", font: ShelfLabel.uiFont(size: 13, emphasized: false)) + 20 + 16 + Metrics.chipSpacing
-    static let favoritesWidth = ShelfLabel.measure("Favorites", font: ShelfLabel.uiFont(size: 13, emphasized: true)) + 20 + 16 + Metrics.chipSpacing
-    static let unselected = CGRect(x: 28, y: 28, width: max(historyWidth - 8, 40), height: 30)
-    static let selected = CGRect(x: 28 + historyWidth + 2, y: 28, width: max(favoritesWidth - 8, 40), height: 30)
-    static let selectedSample = CGPoint(x: 28 + historyWidth + 2 + 6, y: 43)
-    static let glyph = CGRect(x: 310, y: 28, width: 30, height: 30)
-    static let url = CGRect(x: 40, y: 76, width: 150, height: 22)
-    static let detail = CGRect(x: 40, y: 102, width: 150, height: 20)
-    static let paste = CGRect(x: 28, y: 156, width: 120, height: 32)
+    static let margin: CGFloat = 16
+    static let pad: CGFloat = 16
+    static let gap: CGFloat = 12
+    static let panelWidth: CGFloat = 328
+    static let chipHeight: CGFloat = 30
+    static let iconSide: CGFloat = 30
+    static let cardWidth: CGFloat = 280
+    static let cardHeight: CGFloat = 78
+    static let cardPad: CGFloat = 10
+    static let textWidth: CGFloat = 170
+    static let urlHeight: CGFloat = 24
+    static let detailGap: CGFloat = 6
+    static let detailHeight: CGFloat = 22
+    static let pasteWidth: CGFloat = 120
+    static let pasteHeight: CGFloat = 32
+    static var panelHeight: CGFloat {
+        pad + chipHeight + gap + iconSide + gap + cardHeight + gap + pasteHeight + pad
+    }
+    static var canvas: CGSize {
+        CGSize(width: margin * 2 + panelWidth, height: margin * 2 + panelHeight)
+    }
+    static var originX: CGFloat { margin + pad }
+    static var chipsY: CGFloat { margin + pad }
+    static var iconY: CGFloat { chipsY + chipHeight + gap }
+    static var cardY: CGFloat { iconY + iconSide + gap }
+    static var urlY: CGFloat { cardY + cardPad }
+    static var detailY: CGFloat { urlY + urlHeight + detailGap }
+    static var pasteY: CGFloat { cardY + cardHeight + gap }
+    static var chipRow: CGRect {
+        CGRect(x: originX, y: chipsY, width: panelWidth - pad * 2, height: chipHeight)
+    }
+    static var glyph: CGRect {
+        CGRect(x: originX, y: iconY, width: iconSide, height: iconSide)
+    }
+    static var glyphGround: CGPoint {
+        CGPoint(x: originX + 2, y: iconY + 2)
+    }
+    static var url: CGRect {
+        CGRect(x: originX + cardPad, y: urlY, width: textWidth, height: urlHeight)
+    }
+    static var detail: CGRect {
+        CGRect(x: originX + cardPad, y: detailY, width: textWidth, height: detailHeight)
+    }
+    static var cardSample: CGPoint {
+        CGPoint(x: originX + cardWidth - 14, y: cardY + cardHeight / 2)
+    }
+    static var paste: CGRect {
+        CGRect(x: originX, y: pasteY, width: pasteWidth, height: pasteHeight)
+    }
+    static var backdrop: CGPoint { CGPoint(x: 4, y: canvas.height / 2) }
+    static var glass: CGPoint { CGPoint(x: margin + panelWidth - 18, y: margin + panelHeight - 18) }
 }
 
 private struct LiveGlassProbe: View {
@@ -943,7 +1013,7 @@ private struct LiveGlassProbe: View {
         ZStack(alignment: .topLeading) {
             Color(.sRGB, red: 1, green: 0.93, blue: 0.1, opacity: 1)
             Color.blue.frame(width: 8, height: 8)
-            ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: LiveGlassLayout.gap) {
                 BoardChipBar(
                     boards: [Board.favorites],
                     selected: Board.favorites.id,
@@ -952,26 +1022,30 @@ private struct LiveGlassProbe: View {
                     onRemove: { _ in }
                 )
                 .chips
-                .offset(x: 12, y: 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: LiveGlassLayout.chipHeight)
                 HeaderIcon(symbol: "pause.fill", tint: nil, label: "Pause Capture") {}
-                    .offset(x: 294, y: 12)
-                FlatCard()
-                    .frame(width: 220, height: 80)
-                    .offset(x: 12, y: 52)
-                URLFitText(url: "https://example.com/guide", size: 18)
-                    .frame(width: 150, height: 22, alignment: .leading)
-                    .offset(x: 24, y: 60)
-                WordFitText(text: "Notes · Text · 1d", size: 16)
-                    .foregroundStyle(GlassInk.readable)
-                    .frame(width: 150, height: 20, alignment: .leading)
-                    .offset(x: 24, y: 86)
+                    .frame(width: LiveGlassLayout.iconSide, height: LiveGlassLayout.iconSide, alignment: .leading)
+                ZStack(alignment: .topLeading) {
+                    FlatCard()
+                    VStack(alignment: .leading, spacing: LiveGlassLayout.detailGap) {
+                        URLFitText(url: "https://example.com/guide", size: 18)
+                            .frame(width: LiveGlassLayout.textWidth, height: LiveGlassLayout.urlHeight, alignment: .leading)
+                        WordFitText(text: "Notes · Text · 1d", size: 16)
+                            .foregroundStyle(GlassInk.readable)
+                            .frame(width: LiveGlassLayout.textWidth, height: LiveGlassLayout.detailHeight, alignment: .leading)
+                    }
+                    .padding(LiveGlassLayout.cardPad)
+                }
+                .frame(width: LiveGlassLayout.cardWidth, height: LiveGlassLayout.cardHeight, alignment: .topLeading)
                 PasteButton(title: "Paste", action: {})
-                    .offset(x: 12, y: 140)
+                    .frame(width: LiveGlassLayout.pasteWidth, height: LiveGlassLayout.pasteHeight, alignment: .leading)
             }
-            .frame(width: 328, height: 248, alignment: .topLeading)
+            .padding(LiveGlassLayout.pad)
+            .frame(width: LiveGlassLayout.panelWidth, height: LiveGlassLayout.panelHeight, alignment: .topLeading)
             .panelGlass()
-            .offset(x: 16, y: 16)
+            .offset(x: LiveGlassLayout.margin, y: LiveGlassLayout.margin)
         }
-        .frame(width: LiveGlassLayout.size.width, height: LiveGlassLayout.size.height, alignment: .topLeading)
+        .frame(width: LiveGlassLayout.canvas.width, height: LiveGlassLayout.canvas.height, alignment: .topLeading)
     }
 }

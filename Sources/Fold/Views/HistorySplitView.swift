@@ -9,11 +9,24 @@ private struct HoverRequestKey: EnvironmentKey {
     static let defaultValue = HoverRequest(clipID: nil, token: 0)
 }
 
+private struct HoverMirrorKey: EnvironmentKey {
+    static let defaultValue: HoverMirror? = nil
+}
+
 extension EnvironmentValues {
     var hoverRequest: HoverRequest {
         get { self[HoverRequestKey.self] }
         set { self[HoverRequestKey.self] = newValue }
     }
+
+    var hoverMirror: HoverMirror? {
+        get { self[HoverMirrorKey.self] }
+        set { self[HoverMirrorKey.self] = newValue }
+    }
+}
+
+final class HoverMirror {
+    var hoveredID: UUID?
 }
 
 struct HoverMark: Equatable {
@@ -41,6 +54,7 @@ struct HistorySplitView: View {
     var showsCardFill = true
     var frameStore: FrameStore? = nil
     @Environment(\.hoverRequest) private var hoverRequest
+    @Environment(\.hoverMirror) private var hoverMirror
     @State private var hoveredID: UUID?
     @State private var pressedID: UUID?
     @State private var creatingBoard = false
@@ -103,6 +117,7 @@ struct HistorySplitView: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .reportFrame("panel")
             .onChange(of: geo.size) { previous, next in
+                guard previous.width > 1, previous.height > 1 else { return }
                 if abs(previous.width - next.width) > 4 || abs(previous.height - next.height) > 4 {
                     clearHover()
                 }
@@ -116,8 +131,14 @@ struct HistorySplitView: View {
         .preference(key: HoverMarkKey.self, value: HoverMark(hoveredID: hoveredID, pressedID: pressedID))
         .onChange(of: hoverRequest) { _, request in
             guard request.token > 0, let clipID = request.clipID else { return }
-            hoveredID = clipID
-            pressedID = nil
+            showHover(clipID)
+        }
+        .onChange(of: hoveredID) { _, id in
+            hoverMirror?.hoveredID = id
+        }
+        .task(id: hoverRequest.token) {
+            guard hoverRequest.token > 0, let clipID = hoverRequest.clipID else { return }
+            showHover(clipID)
         }
         .panelGlass()
         .mask(RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
@@ -170,9 +191,16 @@ struct HistorySplitView: View {
         }
     }
 
+    private func showHover(_ id: UUID) {
+        hoveredID = id
+        pressedID = nil
+        hoverMirror?.hoveredID = id
+    }
+
     private func clearHover() {
         hoveredID = nil
         pressedID = nil
+        hoverMirror?.hoveredID = nil
     }
 
     private var removalPresented: Binding<Bool> {

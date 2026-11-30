@@ -81,6 +81,7 @@ enum SolidAccent {
 
 struct PanelGlass: ViewModifier {
     static let darkTint = 0.20
+    static let darkScrim = 0.50
     var solid = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -93,7 +94,12 @@ struct PanelGlass: ViewModifier {
                 content.background(Color(nsColor: .windowBackgroundColor), in: shape)
             } else {
                 GlassEffectContainer {
-                    content.glassEffect(material, in: shape)
+                    content.background {
+                        shape.fill(Color.black.opacity(scheme == .dark ? Self.darkScrim : 0))
+                            .background {
+                                shape.fill(Color.clear).glassEffect(material, in: shape)
+                            }
+                    }
                 }
             }
         }

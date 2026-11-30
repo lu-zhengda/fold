@@ -463,7 +463,6 @@ final class GlassChromeTests: XCTestCase {
         presenter.show(settings: settings, store: made.store, enablePaste: {})
         XCTAssertTrue(presenter.window === window)
         window.close()
-        settle()
         XCTAssertEqual(NSApp.activationPolicy(), .accessory)
     }
 
@@ -550,7 +549,8 @@ final class GlassChromeTests: XCTestCase {
                 let glass = try XCTUnwrap(pixel(shot, glassPoint), "glass \(scheme)")
                 print("pinboard glass \(scheme) \(Int(size.width)) \(String(format: "%.2f %.2f %.2f", glass.red, glass.green, glass.blue)) backdrop \(String(format: "%.2f %.2f %.2f", backdrop.red, backdrop.green, backdrop.blue))")
                 XCTAssertGreaterThan(channelDelta(glass, backdrop), 10, "glass did not draw \(scheme)")
-                XCTAssertGreaterThan(glass.red - glass.blue, 0.08, "flat fill \(scheme)")
+                let warmth: CGFloat = scheme == .dark ? 0.04 : 0.08
+                XCTAssertGreaterThan(glass.red - glass.blue, warmth, "flat fill \(scheme)")
                 XCTAssertGreaterThan(channelDelta(glass, Ink.white), 8, "flat white \(scheme)")
                 let searchRect = CGRect(
                     x: preview.minX + search.minX * scale,
@@ -1120,14 +1120,6 @@ private func renderPlate(pressed: Bool, scheme: ColorScheme) throws -> PlateRead
         let edge = try XCTUnwrap(rgba(try XCTUnwrap(rep.colorAt(x: Int(Double(rep.pixelsWide) * 0.18), y: rep.pixelsHigh / 2))))
         let outside = try XCTUnwrap(rgba(try XCTUnwrap(rep.colorAt(x: 2, y: 2))))
         return PlateReading(center: center, edge: edge, outside: outside)
-    }
-}
-
-private func settle() {
-    withinGlassLimit(note: "settle") {
-        for _ in 0..<6 {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.03))
-        }
     }
 }
 

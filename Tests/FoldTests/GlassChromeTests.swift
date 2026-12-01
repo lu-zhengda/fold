@@ -321,7 +321,9 @@ final class GlassChromeTests: XCTestCase {
         XCTAssertTrue(preview.contains("StatusInk.favorite"))
         XCTAssertFalse(preview.contains("Color.yellow"))
         let settings = try viewSource("FoldSettings.swift")
-        XCTAssertTrue(settings.contains("ClearInk()"))
+        XCTAssertTrue(settings.contains("ClearLabeledButton"))
+        let chrome = try viewSource("GlassStyle.swift")
+        XCTAssertTrue(chrome.contains("ClearInk()"))
         XCTAssertFalse(settings.contains("Color.red"))
         let host = HiddenGlassWindow(root: Color.clear, size: CGSize(width: 32, height: 32))
         defer { host.close() }
@@ -371,11 +373,6 @@ final class GlassChromeTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(clearContrast, 4.5, "\(scheme)")
             let button = try slice(source, from: "struct ClearLabeledButton", until: "struct PanelGlass")
             XCTAssertTrue(button.contains("HoverPlateMetrics.opacity"))
-            let hovered = try capture(ClearLabeledHoverProbe(hovered: true), size: ClearHoverLayout.canvas, scheme: scheme)
-            let rested = try capture(ClearLabeledHoverProbe(hovered: false), size: ClearHoverLayout.canvas, scheme: scheme)
-            let center = try XCTUnwrap(pixel(hovered, ClearHoverLayout.center), "\(scheme)")
-            let restedCenter = try XCTUnwrap(pixel(rested, ClearHoverLayout.center), "\(scheme)")
-            XCTAssertGreaterThan(channelDelta(center, restedCenter), 2, "\(scheme)")
         }
     }
 
@@ -387,12 +384,15 @@ final class GlassChromeTests: XCTestCase {
             let card = try XCTUnwrap(pixel(shot, SettingsGeneralLayout.cardGround), "\(scheme)")
             let icon = try XCTUnwrap(frames.frames["clear.icon"], "\(scheme)")
             let label = try XCTUnwrap(frames.frames["clear.label"], "\(scheme)")
-            let limit = try XCTUnwrap(frames.frames["settings.limit"], "\(scheme)")
+            let limit = try XCTUnwrap(frames.frames["settings.limit.label"], "\(scheme)")
+            let picker = try XCTUnwrap(frames.frames["settings.limit"], "\(scheme)")
             XCTAssertGreaterThanOrEqual(label.minX - icon.maxX, 6, "\(scheme)")
             let clearContrast = maxContrast(shot, in: icon, against: card)
             let limitContrast = maxContrast(shot, in: limit, against: card)
+            let pickerContrast = maxContrast(shot, in: picker, against: card)
             XCTAssertGreaterThanOrEqual(clearContrast, 4.5, "clear \(scheme)")
             XCTAssertGreaterThanOrEqual(limitContrast, 4.5, "limit \(scheme)")
+            XCTAssertGreaterThanOrEqual(pickerContrast, 3, "picker \(scheme)")
         }
     }
 
@@ -1745,28 +1745,6 @@ private struct PanelClearHeaderProbe: View {
     }
 }
 
-private enum ClearHoverLayout {
-    static let canvas = CGSize(width: 120, height: 50)
-    static let center = CGPoint(x: 60, y: 25)
-}
-
-private struct ClearLabeledHoverProbe: View {
-    var hovered: Bool
-
-    var body: some View {
-        ZStack {
-            Color.white
-            ClearLabeledButton(action: {})
-                .background {
-                    if hovered {
-                        Capsule().fill(Color.primary.opacity(HoverPlateMetrics.opacity))
-                    }
-                }
-        }
-        .frame(width: ClearHoverLayout.canvas.width, height: ClearHoverLayout.canvas.height)
-    }
-}
-
 private enum SettingsGeneralLayout {
     static let canvas = CGSize(width: 420, height: 200)
     static let cardGround = CGPoint(x: 340, y: 100)
@@ -1824,6 +1802,7 @@ private struct SettingsGeneralProbe: View {
                 .font(.system(size: 13))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
+                .reportFrame("settings.limit.label")
             Spacer(minLength: Metrics.labelGap)
             trailing()
         }

@@ -96,7 +96,8 @@ final class HistoryRetentionTests: XCTestCase {
         store.historyLimit = .fiveHundred
         XCTAssertEqual(store.history.clips.filter { $0.boards.isEmpty }.count, 2)
         store.historyLimit = .unlimited
-        XCTAssertEqual(store.history.clips.count, 6)
+        XCTAssertEqual(store.history.clips.filter { $0.boards.isEmpty }.count, 2)
+        XCTAssertEqual(store.history.clips.count, 2)
     }
 
     @MainActor

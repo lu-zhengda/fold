@@ -23,9 +23,11 @@ final class ShelfStore: ObservableObject {
     @Published var historyLimit = HistoryLimit.unlimited {
         didSet {
             guard historyLimit != oldValue else { return }
+            guard !loadingHistoryLimit else { return }
             applyHistoryLimit()
         }
     }
+    private var loadingHistoryLimit = false
     private var library: Library?
     /// Set only for `--library-folder`. Lets the smoke check capture even if
     /// the developer has paused capture, without writing that preference.
@@ -39,8 +41,7 @@ final class ShelfStore: ObservableObject {
     init(library: Library) {
         self.library = library
         history = library.history
-        historyLimit = HistoryLimit.from(persistedCap: library.history.unpinnedLimit)
-        reconcileRetentionIfNeeded()
+        loadHistoryLimit(from: library.history.unpinnedLimit)
     }
 
     var visible: [Clip] { clips(matching: boardID, query: query) }
@@ -67,8 +68,7 @@ final class ShelfStore: ObservableObject {
             let opened = try Library(folder: folder)
             library = opened
             history = opened.history
-            historyLimit = HistoryLimit.from(persistedCap: opened.history.unpinnedLimit)
-            reconcileRetentionIfNeeded()
+            loadHistoryLimit(from: opened.history.unpinnedLimit)
         } catch { notice = "Couldn’t open local history. \(error.localizedDescription)"; return }
         let timer = Timer(timeInterval: 0.45, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.capture() }
@@ -174,13 +174,15 @@ final class ShelfStore: ObservableObject {
         change {
             $0.boards.removeAll { $0.id == id }
             let targets = $0.clips.filter { $0.boards.contains(id) }.map(\.id)
+            var demotedIDs: [UUID] = []
             for clipID in targets {
                 guard let index = $0.clips.firstIndex(where: { $0.id == clipID }) else { continue }
                 $0.clips[index].boards.remove(id)
                 if $0.clips[index].boards.isEmpty {
-                    demoteToFront(at: index, in: &$0)
+                    demotedIDs.append(clipID)
                 }
             }
+            demoteUnpinnedBlock(demotedIDs, in: &$0)
         }
         if boardID == id { boardID = nil }
     }
@@ -203,18 +205,10 @@ final class ShelfStore: ObservableObject {
         } catch { message("Couldn’t save changes. \(error.localizedDescription)") }
     }
 
-    private func reconcileRetentionIfNeeded() {
-        guard let library, library.history.unpinnedLimit != nil else { return }
-        let cap = historyLimit.maxUnpinned
-        var draft = library.history
-        let prior = draft.clips.map(\.id)
-        Library.trim(&draft, maxUnpinned: cap)
-        let next = draft.clips.map(\.id)
-        guard prior != next else { return }
-        do {
-            try library.update { $0.clips = draft.clips }
-            history = library.history
-        } catch { message("Couldn’t save changes. \(error.localizedDescription)") }
+    private func loadHistoryLimit(from cap: Int?) {
+        loadingHistoryLimit = true
+        historyLimit = HistoryLimit.from(persistedCap: cap)
+        loadingHistoryLimit = false
     }
 
     private func bumpToFront(_ clip: Clip) {
@@ -230,6 +224,20 @@ final class ShelfStore: ObservableObject {
         var item = history.clips.remove(at: index)
         item.date = .now
         history.clips.insert(item, at: 0)
+    }
+
+    private func demoteUnpinnedBlock(_ clipIDs: [UUID], in history: inout History) {
+        guard !clipIDs.isEmpty else { return }
+        var block: [Clip] = []
+        for id in clipIDs {
+            guard let index = history.clips.firstIndex(where: { $0.id == id }) else { continue }
+            block.append(history.clips.remove(at: index))
+        }
+        let anchor = Date.now
+        for index in block.indices {
+            block[index].date = anchor.addingTimeInterval(-TimeInterval(index) * 0.001)
+        }
+        history.clips.insert(contentsOf: block, at: 0)
     }
 
     func selectBoard(number: Int) {

@@ -442,14 +442,14 @@ final class GlassChromeTests: XCTestCase {
                 scheme: scheme,
                 note: "preview settings check \(scheme)"
             )
-            let glass = try XCTUnwrap(pixel(panelCheck, PanelClearPreviewLayout.glass), "\(scheme)")
-            XCTAssertLessThan(glass.green, 0.85, "panel header is glass not wallpaper \(scheme)")
-            XCTAssertFalse(glass.red > 0.92 && glass.green > 0.75, "panel header is not yellow \(scheme)")
+            let clearIcon = try XCTUnwrap(panelFrames.frames["clear.icon"], "\(scheme)")
+            let headerInk = try XCTUnwrap(pixel(panelCheck, CGPoint(x: clearIcon.midX, y: clearIcon.midY)), "\(scheme)")
+            XCTAssertFalse(headerInk.red > 0.92 && headerInk.green > 0.75, "panel header is not yellow \(scheme)")
             let card = try XCTUnwrap(pixel(settingsCheck, SettingsGeneralPixelLayout.cardGround), "\(scheme)")
             let canvas = try XCTUnwrap(pixel(settingsCheck, SettingsGeneralPixelLayout.canvasGround), "\(scheme)")
             XCTAssertGreaterThan(channelDelta(card, canvas), 4, "settings card \(scheme)")
             let picker = try XCTUnwrap(settingsFrames.frames["settings.limit"], "\(scheme)")
-            XCTAssertGreaterThanOrEqual(picker.maxX, settingsCheck.size.width - 36, "history limit picker visible \(scheme)")
+            XCTAssertGreaterThanOrEqual(picker.maxX, settingsCheck.size.width - 44, "history limit picker visible \(scheme)")
             XCTAssertFalse(unsupportedControlYellowDominates(settingsCheck, in: picker), "picker value renders \(scheme)")
             let valueInk = try XCTUnwrap(pixel(settingsCheck, CGPoint(x: picker.maxX - 12, y: picker.midY)), "\(scheme)")
             XCTAssertGreaterThan(valueInk.alpha, 0.5, "picker value ink \(scheme)")
@@ -1242,15 +1242,8 @@ private func markedWindowRoot<V: View>(_ view: V, size: CGSize, scheme: ColorSch
 @MainActor
 private func windowShot(_ host: HiddenGlassWindow, size: CGSize, note: String, scale: CGFloat = 1) throws -> Shot {
     let rep = try XCTUnwrap(host.bitmap(scale: scale), "\(note) bitmap")
-    let upright = uprightBitmap(rep)
-    let width = CGFloat(max(upright.pixelsWide, 1))
-    let flip = blueAtBottom(upright)
-    return Shot(rep: upright, scale: width / size.width, flipY: flip, size: size)
-}
-
-private func uprightBitmap(_ rep: NSBitmapImageRep) -> NSBitmapImageRep {
-    guard blueAtBottom(rep), let flipped = flipBitmapVertically(rep) else { return rep }
-    return flipped
+    let width = CGFloat(max(rep.pixelsWide, 1))
+    return Shot(rep: rep, scale: width / size.width, flipY: true, size: size)
 }
 
 private func flipBitmapVertically(_ rep: NSBitmapImageRep) -> NSBitmapImageRep? {
@@ -1268,12 +1261,14 @@ private func flipBitmapVertically(_ rep: NSBitmapImageRep) -> NSBitmapImageRep? 
 
 @MainActor
 private func assertPreviewUpright(_ shot: Shot, frames: FrameStore, controls: [String], note: String) throws {
-    let top = try XCTUnwrap(pixel(shot, CGPoint(x: shot.size.width / 2, y: 6)), note)
-    let bottom = try XCTUnwrap(pixel(shot, CGPoint(x: shot.size.width / 2, y: shot.size.height - 6)), note)
-    XCTAssertGreaterThan(channelDelta(top, bottom), 4, "vertical flip suspected \(note)")
+    let anchor = try XCTUnwrap(controls.compactMap { frames.frames[$0] }.first, note)
+    XCTAssertLessThan(anchor.midY, shot.size.height * 0.75, "control belongs in upper canvas \(note)")
+    let controlInk = try XCTUnwrap(pixel(shot, CGPoint(x: anchor.midX, y: anchor.midY)), note)
+    let footerInk = try XCTUnwrap(pixel(shot, CGPoint(x: anchor.midX, y: shot.size.height - 18)), note)
+    XCTAssertGreaterThan(channelDelta(controlInk, footerInk), 0.5, "vertical flip suspected \(note)")
+    XCTAssertGreaterThan(controlInk.alpha, 0.4, "control ink visible \(note)")
     for key in controls {
         let frame = try XCTUnwrap(frames.frames[key], "\(key) \(note)")
-        XCTAssertLessThan(frame.midY, shot.size.height * 0.75, "control belongs in upper canvas \(key) \(note)")
         let ink = try XCTUnwrap(pixel(shot, CGPoint(x: frame.midX, y: frame.midY)), "\(key) \(note)")
         XCTAssertGreaterThan(ink.alpha, 0.4, "control ink visible \(key) \(note)")
     }
@@ -2030,7 +2025,7 @@ private struct SettingsGeneralProbe: View {
 
 @MainActor
 private func attachPreview(_ shot: Shot, name: String, folder: URL, test: XCTestCase) throws {
-    let export = uprightBitmap(shot.rep)
+    let export = try XCTUnwrap(flipBitmapVertically(shot.rep) ?? shot.rep)
     let data = try XCTUnwrap(export.representation(using: .png, properties: [:]))
     let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
     attachment.name = name

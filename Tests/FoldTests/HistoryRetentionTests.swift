@@ -19,6 +19,26 @@ final class HistoryRetentionTests: XCTestCase {
         FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     }
 
+    private func bigClip(preview: String, age: TimeInterval) -> Clip {
+        let id = UUID()
+        return Clip(
+            id: id,
+            digest: id.uuidString,
+            matchingDigest: nil,
+            payloadID: nil,
+            date: Date(timeIntervalSince1970: 1_700_000_000 - age),
+            source: "Notes",
+            sourceBundleID: nil,
+            kind: .text,
+            preview: preview,
+            detail: "Text",
+            thumbnail: nil,
+            size: 2 * 1024 * 1024,
+            boards: [],
+            customName: nil
+        )
+    }
+
     private func datedClip(preview: String, age: TimeInterval, boards: Set<UUID> = [], kind: ClipKind = .text) -> Clip {
         var clip = sampleClip(preview: preview, boards: boards)
         clip.date = Date(timeIntervalSince1970: 1_700_000_000 - age)
@@ -294,7 +314,94 @@ final class HistoryRetentionTests: XCTestCase {
     }
 
     @MainActor
-    func testLoweringStoredLimitPrunesOnRelaunchWhenOverCap() throws {
+    func testRelaunchDoesNotPruneWhenUnpinnedExceedsCap() throws {
+        let folder = tempLibrary()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let custom = Board(id: UUID(), name: "Work")
+        let clips = (0..<100).map { datedClip(preview: "U\($0)", age: TimeInterval($0)) }
+        let boarded = datedClip(preview: "Boarded", age: 0, boards: [custom.id])
+        let store = try openStore(folder: folder) { history in
+            history.boards.append(custom)
+            history.unpinnedLimit = 100
+            history.clips = clips + [boarded]
+        }
+        try writePayload(folder: folder, clip: boarded, body: "boarded")
+        let oldest = try XCTUnwrap(store.history.clips.last { $0.boards.isEmpty })
+        try writePayload(folder: folder, clip: oldest, body: "oldest")
+        store.toggle(boarded, on: custom)
+        XCTAssertEqual(store.history.clips.filter { $0.boards.isEmpty }.count, 101)
+        let reopened = try ShelfStore(library: Library(folder: folder))
+        XCTAssertEqual(reopened.history.clips.filter { $0.boards.isEmpty }.count, 101)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: payloadURL(folder: folder, clip: boarded).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: payloadURL(folder: folder, clip: oldest).path))
+    }
+
+    @MainActor
+    func testRemoveBoardThenCaptureKeepsNewestUnpinned() throws {
+        let folder = tempLibrary()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let custom = Board(id: UUID(), name: "Work")
+        let boardClips = (0..<150).map { datedClip(preview: "B\($0)", age: TimeInterval($0), boards: [custom.id]) }
+        let store = try openStore(folder: folder) { history in
+            history.boards.append(custom)
+            history.unpinnedLimit = 100
+            history.clips = boardClips
+        }
+        store.removeBoard(custom.id)
+        XCTAssertEqual(store.history.clips.filter { $0.boards.isEmpty }.count, 150)
+        let library = try Library(folder: folder)
+        try library.record(Payload(items: [["public.utf8-plain-text": Data("fresh".utf8)]]), source: "App")
+        XCTAssertEqual(library.history.clips.filter { $0.boards.isEmpty }.count, 100)
+        XCTAssertEqual(library.history.clips.first?.preview, "fresh")
+        XCTAssertTrue(library.history.clips.contains { $0.preview == "B0" })
+        XCTAssertFalse(library.history.clips.contains { $0.preview == "B149" })
+    }
+
+    func testDuplicateRecordAtCapTrimsOldest() throws {
+        let folder = tempLibrary()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = try Library(folder: folder)
+        let tailDigest = "digest-99"
+        try library.update {
+            $0.unpinnedLimit = 100
+            $0.clips = (0..<100).map { index in
+                let digest = "digest-\(index)"
+                var clip = Clipboard.describe(
+                    Payload(items: [["public.utf8-plain-text": Data("text-\(index)".utf8)]]),
+                    source: "App",
+                    digest: digest
+                )
+                clip.matchingDigest = digest
+                clip.date = Date(timeIntervalSince1970: 1_700_000_000 - TimeInterval(index))
+                return clip
+            }
+        }
+        try library.record(
+            Payload(items: [["public.utf8-plain-text": Data("text-99".utf8)]]),
+            source: "App"
+        )
+        XCTAssertEqual(library.history.clips.filter { $0.boards.isEmpty }.count, 100)
+        XCTAssertEqual(library.history.clips.first?.preview, "text-99")
+        XCTAssertFalse(library.history.clips.contains { $0.preview == "text-0" })
+        XCTAssertEqual(library.history.clips.filter { $0.matchingDigest == tailDigest }.count, 1)
+    }
+
+    @MainActor
+    func testRelaunchDoesNotApplyByteCap() throws {
+        let folder = tempLibrary()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clips = (0..<200).map { bigClip(preview: "Big \($0)", age: TimeInterval($0)) }
+        let store = try openStore(folder: folder) { history in
+            history.unpinnedLimit = 100
+            history.clips = clips
+        }
+        XCTAssertEqual(store.history.clips.count, 200)
+        let reopened = try ShelfStore(library: Library(folder: folder))
+        XCTAssertEqual(reopened.history.clips.count, 200)
+    }
+
+    @MainActor
+    func testRelaunchKeepsPlistAfterLimitWasLowered() throws {
         let folder = tempLibrary()
         defer { try? FileManager.default.removeItem(at: folder) }
         let pinned = datedClip(preview: "Pinned", age: 5, boards: [Board.favorites.id])

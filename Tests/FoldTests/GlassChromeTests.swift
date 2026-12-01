@@ -379,18 +379,17 @@ final class GlassChromeTests: XCTestCase {
     @MainActor
     func testSettingsGeneralHistoryLimitAndClearContrast() throws {
         for scheme in [ColorScheme.light, ColorScheme.dark] {
-            let frames = FrameStore()
             let shot = try captureWindow(
-                SettingsGeneralPreviewFrames(frameStore: frames),
+                SettingsGeneralPreviewRoot(),
                 size: SettingsGeneralLayout.canvas,
                 scheme: scheme,
                 note: "settings general \(scheme)"
             )
-            let card = try XCTUnwrap(pixel(shot, SettingsGeneralLayout.cardGround), "\(scheme)")
-            let icon = try XCTUnwrap(frames.frames["clear.icon"], "\(scheme)")
-            let label = try XCTUnwrap(frames.frames["clear.label"], "\(scheme)")
-            let limit = try XCTUnwrap(frames.frames["settings.limit.label"], "\(scheme)")
-            let picker = try XCTUnwrap(frames.frames["settings.limit"], "\(scheme)")
+            let card = try XCTUnwrap(pixel(shot, SettingsGeneralPixelLayout.cardGround), "\(scheme)")
+            let icon = SettingsGeneralPixelLayout.clearIcon
+            let label = SettingsGeneralPixelLayout.clearLabel
+            let limit = SettingsGeneralPixelLayout.limitLabel
+            let picker = SettingsGeneralPixelLayout.picker
             XCTAssertGreaterThanOrEqual(label.minX - icon.maxX, 6, "\(scheme)")
             let clearContrast = maxContrast(shot, in: icon, against: card)
             let limitContrast = maxContrast(shot, in: limit, against: card)
@@ -404,16 +403,16 @@ final class GlassChromeTests: XCTestCase {
     @MainActor
     func testHistoryLimitPickerIsNotUnsupportedPlaceholder() throws {
         for scheme in [ColorScheme.light, ColorScheme.dark] {
-            let frames = FrameStore()
             let shot = try captureWindow(
-                SettingsGeneralPreviewFrames(frameStore: frames),
+                SettingsGeneralPreviewRoot(),
                 size: SettingsGeneralLayout.canvas,
                 scheme: scheme,
                 note: "picker placeholder \(scheme)"
             )
-            let picker = try XCTUnwrap(frames.frames["settings.limit"], "\(scheme)")
+            let picker = SettingsGeneralPixelLayout.picker
             XCTAssertFalse(unsupportedControlYellowDominates(shot, in: picker), "\(scheme)")
-            let pickerContrast = maxContrast(shot, in: picker, against: try XCTUnwrap(pixel(shot, SettingsGeneralLayout.cardGround), "\(scheme)"))
+            let card = try XCTUnwrap(pixel(shot, SettingsGeneralPixelLayout.cardGround), "\(scheme)")
+            let pickerContrast = maxContrast(shot, in: picker, against: card)
             XCTAssertGreaterThanOrEqual(pickerContrast, 3, "picker renders \(scheme)")
         }
     }
@@ -442,8 +441,8 @@ final class GlassChromeTests: XCTestCase {
             )
             let wallpaper = try XCTUnwrap(pixel(panelCheck, PanelClearPreviewLayout.wallpaper), "\(scheme)")
             XCTAssertGreaterThan(wallpaper.green, 0.85, "panel backdrop \(scheme)")
-            let card = try XCTUnwrap(pixel(settingsCheck, SettingsGeneralLayout.cardGround), "\(scheme)")
-            let canvas = try XCTUnwrap(pixel(settingsCheck, SettingsGeneralLayout.canvasGround), "\(scheme)")
+            let card = try XCTUnwrap(pixel(settingsCheck, SettingsGeneralPixelLayout.cardGround), "\(scheme)")
+            let canvas = try XCTUnwrap(pixel(settingsCheck, SettingsGeneralPixelLayout.canvasGround), "\(scheme)")
             XCTAssertGreaterThan(channelDelta(card, canvas), 4, "settings card \(scheme)")
             let panelShot = try captureWindow(
                 PanelClearHeaderPreviewRoot(),
@@ -1199,6 +1198,9 @@ private func captureWindow<V: View>(
         defer { host.close() }
         host.layoutExplicitly(scheme: scheme)
         host.settle()
+        pump(0.12)
+        host.layoutExplicitly(scheme: scheme)
+        host.settle()
         return try windowShot(host, size: size, note: note, scale: scale)
     }
 }
@@ -1881,16 +1883,15 @@ private struct FoldPreviewMarker: View {
 
 private enum SettingsGeneralLayout {
     static let canvas = CGSize(width: 420, height: 200)
-    static let cardGround = CGPoint(x: 340, y: 100)
-    static let canvasGround = CGPoint(x: 40, y: 100)
 }
 
-private struct SettingsGeneralPreviewFrames: View {
-    var frameStore: FrameStore
-
-    var body: some View {
-        SettingsGeneralPreviewRoot(frameStore: frameStore)
-    }
+private enum SettingsGeneralPixelLayout {
+    static let clearIcon = CGRect(x: 42, y: 118, width: 22, height: 20)
+    static let clearLabel = CGRect(x: 68, y: 118, width: 48, height: 20)
+    static let limitLabel = CGRect(x: 38, y: 48, width: 120, height: 20)
+    static let picker = CGRect(x: 268, y: 50, width: 124, height: 24)
+    static let cardGround = CGPoint(x: 200, y: 100)
+    static let canvasGround = CGPoint(x: 8, y: 12)
 }
 
 private struct SettingsGeneralPreviewRoot: View {

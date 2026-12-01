@@ -245,6 +245,10 @@ struct HistorySplitView: View {
             }
             search
                 .reportFrame("search")
+            ClearLabeledButton {
+                guard interactive else { return }
+                store.clearUnpinned()
+            }
             HeaderIcon(symbol: store.paused ? "play.fill" : "pause.fill", tint: store.paused ? StatusInk.attention(scheme) : nil, label: store.paused ? "Resume Capture" : "Pause Capture") {
                 guard interactive else { return }
                 store.paused.toggle()

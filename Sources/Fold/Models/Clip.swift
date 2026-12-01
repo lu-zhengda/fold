@@ -16,7 +16,7 @@ enum ClipKind: String, Codable, CaseIterable {
     }
 }
 
-struct Clip: Identifiable, Codable {
+struct Clip: Identifiable, Codable, Equatable {
     let id: UUID
     let digest: String
     var matchingDigest: String?
@@ -44,7 +44,7 @@ struct Clip: Identifiable, Codable {
     }
 }
 
-struct Board: Identifiable, Codable {
+struct Board: Identifiable, Codable, Equatable {
     let id: UUID
     var name: String
     static let favorites = Board(
@@ -53,9 +53,10 @@ struct Board: Identifiable, Codable {
     )
 }
 
-struct History: Codable {
+struct History: Codable, Equatable {
     var clips: [Clip] = []
     var boards = [Board.favorites]
+    var unpinnedLimit: Int?
 }
 
 struct Payload: Codable {

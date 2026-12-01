@@ -20,6 +20,14 @@ final class ShelfStore: ObservableObject {
         }
     }
     @Published var createBoardRequest = 0
+    @Published var historyLimit = HistoryLimit.unlimited {
+        didSet {
+            guard historyLimit != oldValue else { return }
+            guard !loadingHistoryLimit else { return }
+            applyHistoryLimit(previous: oldValue)
+        }
+    }
+    private var loadingHistoryLimit = false
     private var library: Library?
     /// Set only for `--library-folder`. Lets the smoke check capture even if
     /// the developer has paused capture, without writing that preference.
@@ -33,6 +41,7 @@ final class ShelfStore: ObservableObject {
     init(library: Library) {
         self.library = library
         history = library.history
+        loadHistoryLimit(from: library.history.unpinnedLimit)
     }
 
     var visible: [Clip] { clips(matching: boardID, query: query) }
@@ -59,6 +68,7 @@ final class ShelfStore: ObservableObject {
             let opened = try Library(folder: folder)
             library = opened
             history = opened.history
+            loadHistoryLimit(from: opened.history.unpinnedLimit)
         } catch { notice = "Couldn’t open local history. \(error.localizedDescription)"; return }
         let timer = Timer(timeInterval: 0.45, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.capture() }
@@ -125,6 +135,7 @@ final class ShelfStore: ObservableObject {
                 return false
             }
             lastChange = NSPasteboard.general.changeCount
+            bumpToFront(clip)
             return true
         } catch CocoaError.userCancelled {
             return false
@@ -137,7 +148,7 @@ final class ShelfStore: ObservableObject {
     func change(_ edit: (inout History) -> Void) {
         guard let library else { return }
         do {
-            try library.update { state in edit(&state); Library.trim(&state) }
+            try library.update(edit)
             history = library.history
         } catch { message("Couldn’t save changes. \(error.localizedDescription)") }
     }
@@ -162,13 +173,83 @@ final class ShelfStore: ObservableObject {
         guard id != Board.favorites.id else { return }
         change {
             $0.boards.removeAll { $0.id == id }
-            for index in $0.clips.indices { $0.clips[index].boards.remove(id) }
+            let targets = $0.clips.filter { $0.boards.contains(id) }.map(\.id)
+            var demotedIDs: [UUID] = []
+            for clipID in targets {
+                guard let index = $0.clips.firstIndex(where: { $0.id == clipID }) else { continue }
+                $0.clips[index].boards.remove(id)
+                if $0.clips[index].boards.isEmpty {
+                    demotedIDs.append(clipID)
+                }
+            }
+            demoteUnpinnedBlock(demotedIDs, in: &$0)
         }
         if boardID == id { boardID = nil }
     }
 
     func clearUnpinned() {
         change { $0.clips.removeAll { $0.boards.isEmpty } }
+        lastChange = NSPasteboard.general.changeCount
+    }
+
+    private func applyHistoryLimit(previous: HistoryLimit) {
+        guard let library else { return }
+        let cap = historyLimit.maxUnpinned
+        let previousCap = previous.maxUnpinned
+        let lowered = Self.isStrictlyLowerCap(new: cap, than: previousCap)
+        do {
+            try library.update { state in
+                state.unpinnedLimit = cap
+                if lowered {
+                    Library.trimByCount(&state, maxUnpinned: cap)
+                }
+            }
+            history = library.history
+            HistoryLimit.stored = historyLimit
+        } catch { message("Couldn’t save changes. \(error.localizedDescription)") }
+    }
+
+    private static func isStrictlyLowerCap(new: Int?, than old: Int?) -> Bool {
+        capRank(new) < capRank(old)
+    }
+
+    private static func capRank(_ cap: Int?) -> Int {
+        cap ?? .max
+    }
+
+    private func loadHistoryLimit(from cap: Int?) {
+        loadingHistoryLimit = true
+        historyLimit = HistoryLimit.from(persistedCap: cap)
+        loadingHistoryLimit = false
+    }
+
+    private func bumpToFront(_ clip: Clip) {
+        change {
+            guard let index = $0.clips.firstIndex(where: { $0.id == clip.id }) else { return }
+            var item = $0.clips.remove(at: index)
+            item.date = .now
+            $0.clips.insert(item, at: 0)
+        }
+    }
+
+    private func demoteToFront(at index: Int, in history: inout History) {
+        var item = history.clips.remove(at: index)
+        item.date = .now
+        history.clips.insert(item, at: 0)
+    }
+
+    private func demoteUnpinnedBlock(_ clipIDs: [UUID], in history: inout History) {
+        guard !clipIDs.isEmpty else { return }
+        var block: [Clip] = []
+        for id in clipIDs {
+            guard let index = history.clips.firstIndex(where: { $0.id == id }) else { continue }
+            block.append(history.clips.remove(at: index))
+        }
+        let anchor = Date.now
+        for index in block.indices {
+            block[index].date = anchor.addingTimeInterval(-TimeInterval(index) * 0.001)
+        }
+        history.clips.insert(contentsOf: block, at: 0)
     }
 
     func selectBoard(number: Int) {
@@ -186,11 +267,14 @@ final class ShelfStore: ObservableObject {
 
     func toggle(_ clip: Clip, on board: Board) {
         change {
-            guard let i = $0.clips.firstIndex(where: { $0.id == clip.id }) else { return }
-            if $0.clips[i].boards.contains(board.id) {
-                $0.clips[i].boards.remove(board.id)
+            guard let index = $0.clips.firstIndex(where: { $0.id == clip.id }) else { return }
+            if $0.clips[index].boards.contains(board.id) {
+                $0.clips[index].boards.remove(board.id)
+                if $0.clips[index].boards.isEmpty {
+                    demoteToFront(at: index, in: &$0)
+                }
             } else {
-                $0.clips[i].boards.insert(board.id)
+                $0.clips[index].boards.insert(board.id)
             }
         }
     }

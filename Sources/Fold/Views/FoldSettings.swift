@@ -231,6 +231,24 @@ struct FoldSettingsView: View {
                             .toggleStyle(.switch)
                             .labelsHidden()
                     }
+                    hairline
+                    labeledRow(symbol: "tray.full", title: "History limit") {
+                        Picker("History limit", selection: $store.historyLimit) {
+                            ForEach(HistoryLimit.allCases) { limit in
+                                Text(limit.title).tag(limit)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .accessibilityLabel("History limit")
+                    }
+                    hairline
+                    HStack(spacing: 10) {
+                        ClearLabeledButton { store.clearUnpinned() }
+                        Spacer(minLength: Metrics.labelGap)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
                 }
                 card {
                     labeledRow(symbol: "info.circle", title: "Version") {
@@ -271,18 +289,6 @@ struct FoldSettingsView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(GlassInk.readable)
                             .lineLimit(1)
-                    }
-                    hairline
-                    labeledRow(symbol: "trash", title: "Unpinned Clips") {
-                        HStack(spacing: Metrics.labelGap) {
-                            Text("\(HistoryStats.unpinnedCount(store.history))")
-                                .font(.system(size: 13))
-                                .foregroundStyle(GlassInk.readable)
-                            Button("Clear") { store.clearUnpinned() }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(ClearInk())
-                                .accessibilityLabel("Clear")
-                        }
                     }
                 }
             }

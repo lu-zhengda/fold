@@ -115,15 +115,20 @@ final class Library {
         }
     }
 
-    static func trim(_ history: inout History, maxUnpinned: Int?) {
+    static func trimByCount(_ history: inout History, maxUnpinned: Int?) {
+        guard let maxUnpinned else { return }
         let unpinned = history.clips.filter { $0.boards.isEmpty }.sorted { $0.date > $1.date }
-        var candidates = unpinned
-        if let maxUnpinned, candidates.count > maxUnpinned {
-            candidates = Array(candidates.prefix(maxUnpinned))
-        }
+        guard unpinned.count > maxUnpinned else { return }
+        let dropIDs = Set(unpinned.dropFirst(maxUnpinned).map(\.id))
+        history.clips.removeAll { $0.boards.isEmpty && dropIDs.contains($0.id) }
+    }
+
+    static func trim(_ history: inout History, maxUnpinned: Int?) {
+        trimByCount(&history, maxUnpinned: maxUnpinned)
+        let unpinned = history.clips.filter { $0.boards.isEmpty }.sorted { $0.date > $1.date }
         var bytes = 0
         var keep = Set<UUID>()
-        for clip in candidates {
+        for clip in unpinned {
             bytes += clip.size
             if bytes <= 256 * 1024 * 1024 { keep.insert(clip.id) }
         }

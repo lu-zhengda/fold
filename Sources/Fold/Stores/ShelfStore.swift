@@ -24,7 +24,7 @@ final class ShelfStore: ObservableObject {
         didSet {
             guard historyLimit != oldValue else { return }
             guard !loadingHistoryLimit else { return }
-            applyHistoryLimit()
+            applyHistoryLimit(previous: oldValue)
         }
     }
     private var loadingHistoryLimit = false
@@ -192,17 +192,29 @@ final class ShelfStore: ObservableObject {
         lastChange = NSPasteboard.general.changeCount
     }
 
-    private func applyHistoryLimit() {
+    private func applyHistoryLimit(previous: HistoryLimit) {
         guard let library else { return }
         let cap = historyLimit.maxUnpinned
+        let previousCap = previous.maxUnpinned
+        let lowered = Self.isStrictlyLowerCap(new: cap, than: previousCap)
         do {
             try library.update { state in
                 state.unpinnedLimit = cap
-                Library.trim(&state, maxUnpinned: cap)
+                if lowered {
+                    Library.trimByCount(&state, maxUnpinned: cap)
+                }
             }
             history = library.history
             HistoryLimit.stored = historyLimit
         } catch { message("Couldn’t save changes. \(error.localizedDescription)") }
+    }
+
+    private static func isStrictlyLowerCap(new: Int?, than old: Int?) -> Bool {
+        capRank(new) < capRank(old)
+    }
+
+    private static func capRank(_ cap: Int?) -> Int {
+        cap ?? .max
     }
 
     private func loadHistoryLimit(from cap: Int?) {

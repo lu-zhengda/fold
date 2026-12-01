@@ -89,6 +89,21 @@ final class HistoryRetentionTests: XCTestCase {
         folder.appendingPathComponent("History.plist")
     }
 
+    private func seededTextClip(
+        preview: String,
+        body: String,
+        age: TimeInterval,
+        boards: Set<UUID> = []
+    ) -> Clip {
+        let payload = Payload(items: [["public.utf8-plain-text": Data(body.utf8)]])
+        let digest = payload.digest
+        var clip = Clipboard.describe(payload, source: "App", digest: digest)
+        clip.matchingDigest = payload.textDigest ?? digest
+        clip.date = Date(timeIntervalSince1970: 1_700_000_000 - age)
+        clip.boards = boards
+        return clip
+    }
+
     @MainActor
     private func openStore(folder: URL, seed: (inout History) -> Void) throws -> ShelfStore {
         let library = try Library(folder: folder)
@@ -199,7 +214,7 @@ final class HistoryRetentionTests: XCTestCase {
         let store = try openStore(folder: folder) { $0.clips = clips }
         store.historyLimit = .hundred
         store.change { history in
-            Library.trim(&history, maxUnpinned: 2)
+            Library.trimByCount(&history, maxUnpinned: 2)
         }
         XCTAssertEqual(store.history.clips.filter { $0.boards.isEmpty }.count, 2)
         store.historyLimit = .fiveHundred
@@ -228,7 +243,7 @@ final class HistoryRetentionTests: XCTestCase {
         store.change { history in
             history.clips = (0..<105).map { datedClip(preview: "Bulk \($0)", age: TimeInterval($0)) } + [pinned]
             history.unpinnedLimit = 100
-            Library.trim(&history, maxUnpinned: 100)
+            Library.trimByCount(&history, maxUnpinned: 100)
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: payloadURL(folder: folder, clip: pinned).path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: payloadURL(folder: folder, clip: extra).path))
@@ -357,31 +372,100 @@ final class HistoryRetentionTests: XCTestCase {
         XCTAssertFalse(library.history.clips.contains { $0.preview == "B149" })
     }
 
-    func testDuplicateRecordAtCapTrimsOldest() throws {
+    func testDuplicateRecordAtCapKeepsCountAndMovesToFront() throws {
+        let folder = tempLibrary()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = try Library(folder: folder)
+        try library.update { $0.unpinnedLimit = 100 }
+        var payloads: [Payload] = []
+        for index in 0..<100 {
+            let payload = Payload(items: [["public.utf8-plain-text": Data("text-\(index)".utf8)]])
+            payloads.append(payload)
+            try library.record(payload, source: "App")
+        }
+        XCTAssertEqual(library.history.clips.filter { $0.boards.isEmpty }.count, 100)
+        try library.record(payloads[99], source: "App")
+        XCTAssertEqual(library.history.clips.filter { $0.boards.isEmpty }.count, 100)
+        XCTAssertEqual(library.history.clips.first?.preview, "text-99")
+        XCTAssertTrue(library.history.clips.contains { $0.preview == "text-0" })
+    }
+
+    func testDuplicateRecordOverCapTrimsOldest() throws {
         let folder = tempLibrary()
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = try Library(folder: folder)
         try library.update {
             $0.unpinnedLimit = 100
-            $0.clips = (0..<100).map { index in
-                let digest = "digest-\(index)"
-                var clip = Clipboard.describe(
-                    Payload(items: [["public.utf8-plain-text": Data("text-\(index)".utf8)]]),
-                    source: "App",
-                    digest: digest
-                )
-                clip.matchingDigest = digest
-                clip.date = Date(timeIntervalSince1970: 1_700_000_000 + TimeInterval(index))
-                return clip
+            $0.clips = (0..<101).map { index in
+                seededTextClip(preview: "text-\(index)", body: "text-\(index)", age: TimeInterval(index))
             }
         }
-        try library.record(
-            Payload(items: [["public.utf8-plain-text": Data("text-99".utf8)]]),
-            source: "App"
-        )
+        XCTAssertEqual(library.history.clips.filter { $0.boards.isEmpty }.count, 101)
+        try library.record(Payload(items: [["public.utf8-plain-text": Data("text-50".utf8)]]), source: "App")
         XCTAssertEqual(library.history.clips.filter { $0.boards.isEmpty }.count, 100)
-        XCTAssertEqual(library.history.clips.first?.preview, "text-99")
-        XCTAssertFalse(library.history.clips.contains { $0.preview == "text-0" })
+        XCTAssertEqual(library.history.clips.first?.preview, "text-50")
+        XCTAssertTrue(library.history.clips.contains { $0.preview == "text-0" })
+        XCTAssertFalse(library.history.clips.contains { $0.preview == "text-100" })
+    }
+
+    @MainActor
+    func testRemoveLargeBoardThenRaiseLimitKeepsClipsAndPayloads() throws {
+        let folder = tempLibrary()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let custom = Board(id: UUID(), name: "Work")
+        let boardClips = (0..<500).map { datedClip(preview: "B\($0)", age: TimeInterval($0), boards: [custom.id]) }
+        let store = try openStore(folder: folder) { history in
+            history.boards.append(custom)
+            history.unpinnedLimit = 100
+            history.clips = boardClips
+        }
+        try writePayload(folder: folder, clip: boardClips[0], body: "head")
+        try writePayload(folder: folder, clip: boardClips[499], body: "tail")
+        store.removeBoard(custom.id)
+        XCTAssertEqual(store.history.clips.filter { $0.boards.isEmpty }.count, 500)
+        store.historyLimit = .fiveHundred
+        XCTAssertEqual(store.history.clips.count, 500)
+        store.historyLimit = .unlimited
+        XCTAssertEqual(store.history.clips.count, 500)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: payloadURL(folder: folder, clip: boardClips[0]).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: payloadURL(folder: folder, clip: boardClips[499]).path))
+    }
+
+    @MainActor
+    func testRaiseLimitOverByteCapDoesNotTrim() throws {
+        let folder = tempLibrary()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let custom = Board(id: UUID(), name: "Work")
+        var clips = (0..<100).map { bigClip(preview: "Big \($0)", age: TimeInterval($0)) }
+        var boarded = bigClip(preview: "Boarded", age: 0)
+        boarded.boards = [custom.id]
+        clips.insert(boarded, at: 0)
+        let store = try openStore(folder: folder) { history in
+            history.boards.append(custom)
+            history.unpinnedLimit = 100
+            history.clips = clips
+        }
+        store.toggle(boarded, on: custom)
+        XCTAssertEqual(store.history.clips.filter { $0.boards.isEmpty }.count, 101)
+        store.historyLimit = .fiveHundred
+        XCTAssertEqual(store.history.clips.count, 101)
+        store.historyLimit = .unlimited
+        XCTAssertEqual(store.history.clips.count, 101)
+    }
+
+    @MainActor
+    func testLoweringUnlimitedToFiveThousandOverByteCapKeepsAll() throws {
+        let folder = tempLibrary()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clips = (0..<80).map { bigClip(preview: "Big \($0)", age: TimeInterval($0)) }
+        let store = try openStore(folder: folder) { history in
+            history.unpinnedLimit = nil
+            history.clips = clips
+        }
+        XCTAssertEqual(store.historyLimit, .unlimited)
+        store.historyLimit = .fiveThousand
+        XCTAssertEqual(store.history.clips.count, 80)
+        XCTAssertEqual(store.history.unpinnedLimit, 5_000)
     }
 
     @MainActor

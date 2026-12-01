@@ -139,8 +139,7 @@ final class HistoryRetentionTests: XCTestCase {
         }
         HistoryLimit.stored = .unlimited
         let pinned = sampleClip(preview: "Pinned", boards: [Board.favorites.id])
-        var clips = makeClips(count: 120) + [pinned]
-        clips = clips.reversed()
+        let clips = makeClips(count: 120) + [pinned]
         let store = try openStore(folder: folder) { $0.clips = clips }
         store.historyLimit = .hundred
         XCTAssertEqual(store.history.clips.filter { $0.boards.isEmpty }.count, 100)

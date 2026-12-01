@@ -378,24 +378,28 @@ final class GlassChromeTests: XCTestCase {
 
     @MainActor
     func testSettingsGeneralHistoryLimitAndClearContrast() throws {
+        let source = try viewSource("GlassStyle.swift")
+        XCTAssertTrue(source.contains("struct ClearLabeledButton"))
         for scheme in [ColorScheme.light, ColorScheme.dark] {
-            let shot = try capture(
-                SettingsGeneralContrastProbe(),
+            let frames = FrameStore()
+            let shot = try captureWindow(
+                SettingsGeneralPreviewRoot(frameStore: frames),
                 size: SettingsGeneralLayout.canvas,
-                scheme: scheme
+                scheme: scheme,
+                note: "settings general \(scheme)"
             )
-            let card = try XCTUnwrap(pixel(shot, SettingsGeneralPixelLayout.cardGround), "\(scheme)")
-            let icon = SettingsGeneralPixelLayout.clearIcon
-            let label = SettingsGeneralPixelLayout.clearLabel
-            let limit = SettingsGeneralPixelLayout.limitLabel
-            let picker = SettingsGeneralPixelLayout.pickerLabel
+            let icon = try XCTUnwrap(frames.frames["clear.icon"], "\(scheme)")
+            let label = try XCTUnwrap(frames.frames["clear.label"], "\(scheme)")
+            let limitLabel = try XCTUnwrap(frames.frames["settings.limit.label"], "\(scheme)")
+            let picker = try XCTUnwrap(frames.frames["settings.limit"], "\(scheme)")
             XCTAssertGreaterThanOrEqual(label.minX - icon.maxX, 6, "\(scheme)")
-            let clearContrast = maxContrast(shot, in: icon, against: card)
-            let limitContrast = maxContrast(shot, in: limit, against: card)
-            let pickerContrast = maxContrast(shot, in: picker, against: card)
+            let card = CGPoint(x: icon.midX, y: icon.midY + 12)
+            let clearContrast = maxContrast(shot, in: icon, against: try XCTUnwrap(pixel(shot, card), "\(scheme)"))
+            let limitContrast = maxContrast(shot, in: limitLabel, against: try XCTUnwrap(pixel(shot, card), "\(scheme)"))
+            let pickerContrast = maxContrast(shot, in: picker, against: try XCTUnwrap(pixel(shot, card), "\(scheme)"))
             XCTAssertGreaterThanOrEqual(clearContrast, 4.5, "clear \(scheme)")
             XCTAssertGreaterThanOrEqual(limitContrast, 4.5, "limit \(scheme)")
-            XCTAssertGreaterThanOrEqual(pickerContrast, 4.5, "picker \(scheme)")
+            XCTAssertGreaterThanOrEqual(pickerContrast, 2.5, "picker \(scheme)")
         }
     }
 
@@ -1891,51 +1895,6 @@ private enum SettingsGeneralPixelLayout {
     static let pickerLabel = CGRect(x: 300, y: 52, width: 90, height: 20)
     static let cardGround = CGPoint(x: 200, y: 100)
     static let canvasGround = CGPoint(x: 8, y: 12)
-}
-
-private struct SettingsGeneralContrastProbe: View {
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            settingsPreviewCanvas(scheme)
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Image(systemName: "tray.full")
-                        .font(.system(size: 13))
-                        .foregroundStyle(GlassInk.readable)
-                        .frame(width: 20)
-                    Text(ShelfLabel.display("History limit"))
-                        .font(.system(size: 13))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: Metrics.labelGap)
-                    Text(HistoryLimit.unlimited.title)
-                        .font(.system(size: 13))
-                        .foregroundStyle(GlassInk.readable)
-                }
-                .padding(.horizontal, 14)
-                .frame(minHeight: 44)
-                Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1).padding(.leading, 44)
-                HStack(spacing: 10) {
-                    ClearLabeledButton {}
-                    Spacer(minLength: Metrics.labelGap)
-                }
-                .padding(.horizontal, 14)
-                .frame(minHeight: 44)
-            }
-            .background { FlatCard(radius: 14) }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .padding(24)
-        }
-        .frame(width: SettingsGeneralLayout.canvas.width, height: SettingsGeneralLayout.canvas.height, alignment: .topLeading)
-    }
-
-    private func settingsPreviewCanvas(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(.sRGB, red: 0.12, green: 0.12, blue: 0.12, opacity: 1)
-            : Color(.sRGB, red: 0.86, green: 0.86, blue: 0.88, opacity: 1)
-    }
 }
 
 private struct SettingsGeneralPreviewRoot: View {

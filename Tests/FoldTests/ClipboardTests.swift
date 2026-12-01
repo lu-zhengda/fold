@@ -285,13 +285,18 @@ final class ClipboardTests: XCTestCase {
 
     func testPinnedClipsSurviveRetentionLimit() {
         let payload = Payload(items: [["public.utf8-plain-text": Data("hello".utf8)]])
-        var sample = Clipboard.describe(payload, source: "Notes", digest: "sample")
         var history = History()
-        history.clips = Array(repeating: sample, count: 501)
-        sample.boards.insert(Board.favorites.id)
-        history.clips.append(sample)
+        history.clips = (0..<501).map { index in
+            var clip = Clipboard.describe(payload, source: "Notes", digest: "sample-\(index)")
+            clip.matchingDigest = "sample-\(index)"
+            clip.date = Date(timeIntervalSince1970: 1_700_000_000 - TimeInterval(index))
+            return clip
+        }
+        var pinned = Clipboard.describe(payload, source: "Notes", digest: "pinned")
+        pinned.boards.insert(Board.favorites.id)
+        history.clips.append(pinned)
         Library.trim(&history, maxUnpinned: 500)
         XCTAssertEqual(history.clips.count, 501)
-        XCTAssertEqual(history.clips.last?.boards, [Board.favorites.id])
+        XCTAssertTrue(history.clips.contains { $0.id == pinned.id })
     }
 }

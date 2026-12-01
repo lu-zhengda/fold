@@ -173,12 +173,12 @@ final class ShelfStore: ObservableObject {
         guard id != Board.favorites.id else { return }
         change {
             $0.boards.removeAll { $0.id == id }
-            for index in $0.clips.indices.reversed() {
+            let targets = $0.clips.filter { $0.boards.contains(id) }.map(\.id)
+            for clipID in targets {
+                guard let index = $0.clips.firstIndex(where: { $0.id == clipID }) else { continue }
                 $0.clips[index].boards.remove(id)
                 if $0.clips[index].boards.isEmpty {
-                    var demoted = $0.clips.remove(at: index)
-                    demoted.date = .now
-                    $0.clips.insert(demoted, at: 0)
+                    demoteToFront(at: index, in: &$0)
                 }
             }
         }

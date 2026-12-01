@@ -1265,10 +1265,12 @@ private func assertPreviewUpright(_ shot: Shot, frames: FrameStore, controls: [S
     let controlInk = try XCTUnwrap(pixel(shot, CGPoint(x: anchor.midX, y: anchor.midY)), note)
     XCTAssertGreaterThan(controlInk.alpha, 0.4, "control ink visible \(note)")
     let export = flipBitmapVertically(shot.rep) ?? shot.rep
-    let top = try XCTUnwrap(rgba(export.colorAt(x: export.pixelsWide / 2, y: export.pixelsHigh - 3)!), note)
-    let bottom = try XCTUnwrap(rgba(export.colorAt(x: export.pixelsWide / 2, y: 2)!), note)
+    let top = try XCTUnwrap(export.colorAt(x: export.pixelsWide / 2, y: export.pixelsHigh - 3).flatMap(rgba), note)
+    let bottom = try XCTUnwrap(export.colorAt(x: export.pixelsWide / 2, y: 2).flatMap(rgba), note)
     XCTAssertGreaterThan(channelDelta(top, bottom), 0.5, "exported png rows differ \(note)")
-    let topHeader = try XCTUnwrap(rgba(export.colorAt(x: Int(anchor.midX * shot.scale), y: export.pixelsHigh - Int(anchor.midY * shot.scale))!), note)
+    let sampleX = min(max(Int(anchor.midX * shot.scale), 0), export.pixelsWide - 1)
+    let sampleY = min(max(export.pixelsHigh - 1 - Int(anchor.midY * shot.scale), 0), export.pixelsHigh - 1)
+    let topHeader = try XCTUnwrap(export.colorAt(x: sampleX, y: sampleY).flatMap(rgba), note)
     XCTAssertGreaterThan(topHeader.alpha, 0.4, "header ink on export bitmap \(note)")
     for key in controls {
         let frame = try XCTUnwrap(frames.frames[key], "\(key) \(note)")

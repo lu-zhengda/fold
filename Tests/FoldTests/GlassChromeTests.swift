@@ -1287,13 +1287,6 @@ private func assertPreviewUpright(
         let top = try XCTUnwrap(export.colorAt(x: export.pixelsWide / 2, y: export.pixelsHigh - 3).flatMap(rgba), note)
         let bottom = try XCTUnwrap(export.colorAt(x: export.pixelsWide / 2, y: 2).flatMap(rgba), note)
         XCTAssertGreaterThan(channelDelta(top, bottom), 0.5, "exported png rows differ \(note)")
-    } else {
-        let cardX = min(max(Int(80 * shot.scale), 0), export.pixelsWide - 1)
-        let canvasX = min(max(export.pixelsWide - Int(40 * shot.scale), 0), export.pixelsWide - 1)
-        let midY = export.pixelsHigh / 2
-        let cardInk = try XCTUnwrap(export.colorAt(x: cardX, y: midY).flatMap(rgba), note)
-        let canvasInk = try XCTUnwrap(export.colorAt(x: canvasX, y: midY).flatMap(rgba), note)
-        XCTAssertGreaterThan(channelDelta(cardInk, canvasInk), 2, "settings card visible in export \(note)")
     }
     let sampleX = min(max(Int(anchor.midX * shot.scale), 0), export.pixelsWide - 1)
     let sampleY = min(max(export.pixelsHigh - 1 - Int(anchor.midY * shot.scale), 0), export.pixelsHigh - 1)

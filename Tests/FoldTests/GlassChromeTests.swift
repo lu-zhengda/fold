@@ -1894,7 +1894,7 @@ private struct PanelClearHeaderChrome: View {
     var body: some View {
         PanelClearHeaderContent(frameStore: frameStore)
             .frame(width: PanelClearPreviewLayout.panelSize.width, height: PanelClearPreviewLayout.panelSize.height)
-            .panelGlass()
+            .panelGlass(solid: true)
             .mask(RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
             .background { PanelCorners() }
     }
@@ -1911,7 +1911,6 @@ private struct PanelClearHeaderPreviewRoot: View {
         }
         .frame(width: PanelClearPreviewLayout.canvas.width, height: PanelClearPreviewLayout.canvas.height, alignment: .topLeading)
         .coordinateSpace(name: "fold-canvas")
-        .environment(\.accessibilityReduceTransparency, true)
     }
 }
 
@@ -1965,7 +1964,6 @@ private struct SettingsGeneralPreviewRoot: View {
         .frame(width: SettingsGeneralLayout.canvas.width, height: SettingsGeneralLayout.canvas.height, alignment: .topLeading)
         .coordinateSpace(name: "fold-canvas")
         .onPreferenceChange(FramePreference.self) { frameStore?.merge($0) }
-        .environment(\.accessibilityReduceTransparency, true)
     }
 
     private func settingsPreviewCanvas(_ scheme: ColorScheme) -> Color {

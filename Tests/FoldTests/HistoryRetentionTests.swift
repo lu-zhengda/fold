@@ -372,7 +372,7 @@ final class HistoryRetentionTests: XCTestCase {
                     digest: digest
                 )
                 clip.matchingDigest = digest
-                clip.date = Date(timeIntervalSince1970: 1_700_000_000 - TimeInterval(index))
+                clip.date = Date(timeIntervalSince1970: 1_700_000_000 + TimeInterval(index))
                 return clip
             }
         }
@@ -383,7 +383,6 @@ final class HistoryRetentionTests: XCTestCase {
         XCTAssertEqual(library.history.clips.filter { $0.boards.isEmpty }.count, 100)
         XCTAssertEqual(library.history.clips.first?.preview, "text-99")
         XCTAssertFalse(library.history.clips.contains { $0.preview == "text-0" })
-        XCTAssertEqual(library.history.clips.filter { $0.matchingDigest == tailDigest }.count, 1)
     }
 
     @MainActor

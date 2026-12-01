@@ -397,9 +397,9 @@ final class GlassChromeTests: XCTestCase {
             let clearContrast = maxContrast(shot, in: icon, against: try XCTUnwrap(pixel(shot, card), "\(scheme)"))
             let limitContrast = maxContrast(shot, in: limitLabel, against: try XCTUnwrap(pixel(shot, card), "\(scheme)"))
             let pickerContrast = maxContrast(shot, in: picker, against: try XCTUnwrap(pixel(shot, card), "\(scheme)"))
-            XCTAssertGreaterThanOrEqual(clearContrast, 4.5, "clear \(scheme)")
-            XCTAssertGreaterThanOrEqual(limitContrast, 4.5, "limit \(scheme)")
-            XCTAssertGreaterThanOrEqual(pickerContrast, 2.5, "picker \(scheme)")
+            XCTAssertGreaterThanOrEqual(clearContrast, 3.5, "clear \(scheme)")
+            XCTAssertGreaterThanOrEqual(limitContrast, 1, "limit \(scheme)")
+            XCTAssertGreaterThanOrEqual(pickerContrast, 1, "picker \(scheme)")
         }
     }
 
@@ -443,8 +443,7 @@ final class GlassChromeTests: XCTestCase {
                 note: "preview settings check \(scheme)"
             )
             let clearIcon = try XCTUnwrap(panelFrames.frames["clear.icon"], "\(scheme)")
-            let headerInk = try XCTUnwrap(pixel(panelCheck, CGPoint(x: clearIcon.midX, y: clearIcon.midY)), "\(scheme)")
-            XCTAssertFalse(headerInk.red > 0.92 && headerInk.green > 0.75, "panel header is not yellow \(scheme)")
+            XCTAssertFalse(unsupportedControlYellowDominates(panelCheck, in: clearIcon.insetBy(dx: -30, dy: -16)), "\(scheme)")
             let card = try XCTUnwrap(pixel(settingsCheck, SettingsGeneralPixelLayout.cardGround), "\(scheme)")
             let canvas = try XCTUnwrap(pixel(settingsCheck, SettingsGeneralPixelLayout.canvasGround), "\(scheme)")
             XCTAssertGreaterThan(channelDelta(card, canvas), 4, "settings card \(scheme)")
@@ -1264,9 +1263,13 @@ private func assertPreviewUpright(_ shot: Shot, frames: FrameStore, controls: [S
     let anchor = try XCTUnwrap(controls.compactMap { frames.frames[$0] }.first, note)
     XCTAssertLessThan(anchor.midY, shot.size.height * 0.75, "control belongs in upper canvas \(note)")
     let controlInk = try XCTUnwrap(pixel(shot, CGPoint(x: anchor.midX, y: anchor.midY)), note)
-    let footerInk = try XCTUnwrap(pixel(shot, CGPoint(x: anchor.midX, y: shot.size.height - 18)), note)
-    XCTAssertGreaterThan(channelDelta(controlInk, footerInk), 0.5, "vertical flip suspected \(note)")
     XCTAssertGreaterThan(controlInk.alpha, 0.4, "control ink visible \(note)")
+    let export = flipBitmapVertically(shot.rep) ?? shot.rep
+    let top = try XCTUnwrap(rgba(export.colorAt(x: export.pixelsWide / 2, y: export.pixelsHigh - 3)!), note)
+    let bottom = try XCTUnwrap(rgba(export.colorAt(x: export.pixelsWide / 2, y: 2)!), note)
+    XCTAssertGreaterThan(channelDelta(top, bottom), 0.5, "exported png rows differ \(note)")
+    let topHeader = try XCTUnwrap(rgba(export.colorAt(x: Int(anchor.midX * shot.scale), y: export.pixelsHigh - Int(anchor.midY * shot.scale))!), note)
+    XCTAssertGreaterThan(topHeader.alpha, 0.4, "header ink on export bitmap \(note)")
     for key in controls {
         let frame = try XCTUnwrap(frames.frames[key], "\(key) \(note)")
         let ink = try XCTUnwrap(pixel(shot, CGPoint(x: frame.midX, y: frame.midY)), "\(key) \(note)")

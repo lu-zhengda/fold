@@ -20,10 +20,9 @@ final class ShelfStore: ObservableObject {
         }
     }
     @Published var createBoardRequest = 0
-    @Published var historyLimit = HistoryLimit.stored {
+    @Published var historyLimit = HistoryLimit.unlimited {
         didSet {
             guard historyLimit != oldValue else { return }
-            HistoryLimit.stored = historyLimit
             applyHistoryLimit()
         }
     }
@@ -39,9 +38,9 @@ final class ShelfStore: ObservableObject {
 
     init(library: Library) {
         self.library = library
-        historyLimit = HistoryLimit.stored
         history = library.history
-        applyHistoryLimit()
+        historyLimit = HistoryLimit.from(persistedCap: library.history.unpinnedLimit)
+        reconcileRetentionIfNeeded()
     }
 
     var visible: [Clip] { clips(matching: boardID, query: query) }
@@ -68,7 +67,8 @@ final class ShelfStore: ObservableObject {
             let opened = try Library(folder: folder)
             library = opened
             history = opened.history
-            applyHistoryLimit()
+            historyLimit = HistoryLimit.from(persistedCap: opened.history.unpinnedLimit)
+            reconcileRetentionIfNeeded()
         } catch { notice = "Couldn’t open local history. \(error.localizedDescription)"; return }
         let timer = Timer(timeInterval: 0.45, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.capture() }
@@ -135,6 +135,7 @@ final class ShelfStore: ObservableObject {
                 return false
             }
             lastChange = NSPasteboard.general.changeCount
+            bumpToFront(clip)
             return true
         } catch CocoaError.userCancelled {
             return false
@@ -147,10 +148,7 @@ final class ShelfStore: ObservableObject {
     func change(_ edit: (inout History) -> Void) {
         guard let library else { return }
         do {
-            try library.update { state in
-                edit(&state)
-                Library.trim(&state, maxUnpinned: historyLimit.maxUnpinned)
-            }
+            try library.update(edit)
             history = library.history
         } catch { message("Couldn’t save changes. \(error.localizedDescription)") }
     }
@@ -175,17 +173,63 @@ final class ShelfStore: ObservableObject {
         guard id != Board.favorites.id else { return }
         change {
             $0.boards.removeAll { $0.id == id }
-            for index in $0.clips.indices { $0.clips[index].boards.remove(id) }
+            for index in $0.clips.indices.reversed() {
+                $0.clips[index].boards.remove(id)
+                if $0.clips[index].boards.isEmpty {
+                    var demoted = $0.clips.remove(at: index)
+                    demoted.date = .now
+                    $0.clips.insert(demoted, at: 0)
+                }
+            }
         }
         if boardID == id { boardID = nil }
     }
 
     func clearUnpinned() {
         change { $0.clips.removeAll { $0.boards.isEmpty } }
+        lastChange = NSPasteboard.general.changeCount
     }
 
     private func applyHistoryLimit() {
-        change { Library.trim(&$0, maxUnpinned: historyLimit.maxUnpinned) }
+        guard let library else { return }
+        let cap = historyLimit.maxUnpinned
+        do {
+            try library.update { state in
+                state.unpinnedLimit = cap
+                Library.trim(&state, maxUnpinned: cap)
+            }
+            history = library.history
+            HistoryLimit.stored = historyLimit
+        } catch { message("Couldn’t save changes. \(error.localizedDescription)") }
+    }
+
+    private func reconcileRetentionIfNeeded() {
+        guard let library, library.history.unpinnedLimit != nil else { return }
+        let cap = historyLimit.maxUnpinned
+        var draft = library.history
+        let prior = draft.clips.map(\.id)
+        Library.trim(&draft, maxUnpinned: cap)
+        let next = draft.clips.map(\.id)
+        guard prior != next else { return }
+        do {
+            try library.update { $0.clips = draft.clips }
+            history = library.history
+        } catch { message("Couldn’t save changes. \(error.localizedDescription)") }
+    }
+
+    private func bumpToFront(_ clip: Clip) {
+        change {
+            guard let index = $0.clips.firstIndex(where: { $0.id == clip.id }) else { return }
+            var item = $0.clips.remove(at: index)
+            item.date = .now
+            $0.clips.insert(item, at: 0)
+        }
+    }
+
+    private func demoteToFront(at index: Int, in history: inout History) {
+        var item = history.clips.remove(at: index)
+        item.date = .now
+        history.clips.insert(item, at: 0)
     }
 
     func selectBoard(number: Int) {
@@ -203,11 +247,14 @@ final class ShelfStore: ObservableObject {
 
     func toggle(_ clip: Clip, on board: Board) {
         change {
-            guard let i = $0.clips.firstIndex(where: { $0.id == clip.id }) else { return }
-            if $0.clips[i].boards.contains(board.id) {
-                $0.clips[i].boards.remove(board.id)
+            guard let index = $0.clips.firstIndex(where: { $0.id == clip.id }) else { return }
+            if $0.clips[index].boards.contains(board.id) {
+                $0.clips[index].boards.remove(board.id)
+                if $0.clips[index].boards.isEmpty {
+                    demoteToFront(at: index, in: &$0)
+                }
             } else {
-                $0.clips[i].boards.insert(board.id)
+                $0.clips[index].boards.insert(board.id)
             }
         }
     }

@@ -63,6 +63,7 @@ final class Library {
     func update(_ change: (inout History) -> Void) throws {
         var next = history
         change(&next)
+        guard next != history else { return }
         try PropertyListEncoder().encode(next).write(to: index, options: .atomic)
         let retained = Set(next.clips.map(\.storageID))
         let removed = history.clips.filter { !retained.contains($0.storageID) }
@@ -88,6 +89,7 @@ final class Library {
                 clip.source = source
                 clip.sourceBundleID = sourceBundleID
                 $0.clips.insert(clip, at: 0)
+                Self.trim(&$0, maxUnpinned: $0.unpinnedLimit)
             }
             return
         }
@@ -105,7 +107,7 @@ final class Library {
             try update {
                 if let position { $0.clips.remove(at: position) }
                 $0.clips.insert(clip, at: 0)
-                Self.trim(&$0, maxUnpinned: HistoryLimit.stored.maxUnpinned)
+                Self.trim(&$0, maxUnpinned: $0.unpinnedLimit)
             }
         } catch {
             try? file.removeItem(at: url)
@@ -114,12 +116,17 @@ final class Library {
     }
 
     static func trim(_ history: inout History, maxUnpinned: Int?) {
-        guard let maxUnpinned else { return }
-        var kept = 0
-        history.clips = history.clips.filter { clip in
-            guard clip.boards.isEmpty else { return true }
-            kept += 1
-            return kept <= maxUnpinned
+        let unpinned = history.clips.filter { $0.boards.isEmpty }.sorted { $0.date > $1.date }
+        var candidates = unpinned
+        if let maxUnpinned, candidates.count > maxUnpinned {
+            candidates = Array(candidates.prefix(maxUnpinned))
         }
+        var bytes = 0
+        var keep = Set<UUID>()
+        for clip in candidates {
+            bytes += clip.size
+            if bytes <= 256 * 1024 * 1024 { keep.insert(clip.id) }
+        }
+        history.clips.removeAll { $0.boards.isEmpty && !keep.contains($0.id) }
     }
 }

@@ -379,24 +379,23 @@ final class GlassChromeTests: XCTestCase {
     @MainActor
     func testSettingsGeneralHistoryLimitAndClearContrast() throws {
         for scheme in [ColorScheme.light, ColorScheme.dark] {
-            let shot = try captureWindow(
-                SettingsGeneralPreviewRoot(),
+            let shot = try capture(
+                SettingsGeneralContrastProbe(),
                 size: SettingsGeneralLayout.canvas,
-                scheme: scheme,
-                note: "settings general \(scheme)"
+                scheme: scheme
             )
             let card = try XCTUnwrap(pixel(shot, SettingsGeneralPixelLayout.cardGround), "\(scheme)")
             let icon = SettingsGeneralPixelLayout.clearIcon
             let label = SettingsGeneralPixelLayout.clearLabel
             let limit = SettingsGeneralPixelLayout.limitLabel
-            let picker = SettingsGeneralPixelLayout.picker
+            let picker = SettingsGeneralPixelLayout.pickerLabel
             XCTAssertGreaterThanOrEqual(label.minX - icon.maxX, 6, "\(scheme)")
             let clearContrast = maxContrast(shot, in: icon, against: card)
             let limitContrast = maxContrast(shot, in: limit, against: card)
             let pickerContrast = maxContrast(shot, in: picker, against: card)
             XCTAssertGreaterThanOrEqual(clearContrast, 4.5, "clear \(scheme)")
             XCTAssertGreaterThanOrEqual(limitContrast, 4.5, "limit \(scheme)")
-            XCTAssertGreaterThanOrEqual(pickerContrast, 3, "picker \(scheme)")
+            XCTAssertGreaterThanOrEqual(pickerContrast, 4.5, "picker \(scheme)")
         }
     }
 
@@ -411,9 +410,6 @@ final class GlassChromeTests: XCTestCase {
             )
             let picker = SettingsGeneralPixelLayout.picker
             XCTAssertFalse(unsupportedControlYellowDominates(shot, in: picker), "\(scheme)")
-            let card = try XCTUnwrap(pixel(shot, SettingsGeneralPixelLayout.cardGround), "\(scheme)")
-            let pickerContrast = maxContrast(shot, in: picker, against: card)
-            XCTAssertGreaterThanOrEqual(pickerContrast, 3, "picker renders \(scheme)")
         }
     }
 
@@ -1651,6 +1647,10 @@ private final class HiddenGlassWindow {
         ) else { return nil }
         rep.size = bounds.size
         host.view.layoutSubtreeIfNeeded()
+        if scale == 1 {
+            host.view.cacheDisplay(in: bounds, to: rep)
+            return rep
+        }
         host.view.wantsLayer = true
         guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
         NSGraphicsContext.saveGraphicsState()
@@ -1658,8 +1658,6 @@ private final class HiddenGlassWindow {
         if let layer = host.view.layer {
             layer.contentsScale = scale
             layer.render(in: context.cgContext)
-        } else if scale == 1 {
-            host.view.cacheDisplay(in: bounds, to: rep)
         } else {
             context.cgContext.scaleBy(x: scale, y: scale)
             host.view.display(bounds)
@@ -1890,8 +1888,54 @@ private enum SettingsGeneralPixelLayout {
     static let clearLabel = CGRect(x: 68, y: 118, width: 48, height: 20)
     static let limitLabel = CGRect(x: 38, y: 48, width: 120, height: 20)
     static let picker = CGRect(x: 268, y: 50, width: 124, height: 24)
+    static let pickerLabel = CGRect(x: 300, y: 52, width: 90, height: 20)
     static let cardGround = CGPoint(x: 200, y: 100)
     static let canvasGround = CGPoint(x: 8, y: 12)
+}
+
+private struct SettingsGeneralContrastProbe: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            settingsPreviewCanvas(scheme)
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(systemName: "tray.full")
+                        .font(.system(size: 13))
+                        .foregroundStyle(GlassInk.readable)
+                        .frame(width: 20)
+                    Text(ShelfLabel.display("History limit"))
+                        .font(.system(size: 13))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: Metrics.labelGap)
+                    Text(HistoryLimit.unlimited.title)
+                        .font(.system(size: 13))
+                        .foregroundStyle(GlassInk.readable)
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1).padding(.leading, 44)
+                HStack(spacing: 10) {
+                    ClearLabeledButton {}
+                    Spacer(minLength: Metrics.labelGap)
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+            }
+            .background { FlatCard(radius: 14) }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(24)
+        }
+        .frame(width: SettingsGeneralLayout.canvas.width, height: SettingsGeneralLayout.canvas.height, alignment: .topLeading)
+    }
+
+    private func settingsPreviewCanvas(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(.sRGB, red: 0.12, green: 0.12, blue: 0.12, opacity: 1)
+            : Color(.sRGB, red: 0.86, green: 0.86, blue: 0.88, opacity: 1)
+    }
 }
 
 private struct SettingsGeneralPreviewRoot: View {

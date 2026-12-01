@@ -116,11 +116,10 @@ final class HistoryRetentionTests: XCTestCase {
         }
         HistoryLimit.stored = .hundred
         let library = try Library(folder: folder)
-        let base = Data("a".utf8)
         for index in 0..<102 {
             let digest = "digest-\(index)"
-            var clip = Clipboard.describe(Payload(items: [["public.utf8-plain-text": base]]), source: "App", digest: digest)
-            clip.digest = digest
+            let payload = Payload(items: [["public.utf8-plain-text": Data("text-\(index)".utf8)]])
+            var clip = Clipboard.describe(payload, source: "App", digest: digest)
             clip.matchingDigest = digest
             try library.update { $0.clips.append(clip) }
         }

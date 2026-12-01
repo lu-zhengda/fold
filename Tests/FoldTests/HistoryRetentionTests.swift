@@ -361,7 +361,6 @@ final class HistoryRetentionTests: XCTestCase {
         let folder = tempLibrary()
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = try Library(folder: folder)
-        let tailDigest = "digest-99"
         try library.update {
             $0.unpinnedLimit = 100
             $0.clips = (0..<100).map { index in

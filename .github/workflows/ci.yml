@@ -47,3 +47,10 @@ jobs:
           path: .build/verification/coverage.json
           include-hidden-files: true
           if-no-files-found: error
+      - name: Upload Fold UI previews
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fold-previews
+          path: .build/verification/fold-previews/*.png
+          if-no-files-found: ignore

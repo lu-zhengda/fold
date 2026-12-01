@@ -20,6 +20,13 @@ final class ShelfStore: ObservableObject {
         }
     }
     @Published var createBoardRequest = 0
+    @Published var historyLimit = HistoryLimit.stored {
+        didSet {
+            guard historyLimit != oldValue else { return }
+            HistoryLimit.stored = historyLimit
+            applyHistoryLimit()
+        }
+    }
     private var library: Library?
     /// Set only for `--library-folder`. Lets the smoke check capture even if
     /// the developer has paused capture, without writing that preference.
@@ -32,7 +39,9 @@ final class ShelfStore: ObservableObject {
 
     init(library: Library) {
         self.library = library
+        historyLimit = HistoryLimit.stored
         history = library.history
+        applyHistoryLimit()
     }
 
     var visible: [Clip] { clips(matching: boardID, query: query) }
@@ -59,6 +68,7 @@ final class ShelfStore: ObservableObject {
             let opened = try Library(folder: folder)
             library = opened
             history = opened.history
+            applyHistoryLimit()
         } catch { notice = "Couldn’t open local history. \(error.localizedDescription)"; return }
         let timer = Timer(timeInterval: 0.45, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.capture() }
@@ -137,7 +147,10 @@ final class ShelfStore: ObservableObject {
     func change(_ edit: (inout History) -> Void) {
         guard let library else { return }
         do {
-            try library.update { state in edit(&state); Library.trim(&state) }
+            try library.update { state in
+                edit(&state)
+                Library.trim(&state, maxUnpinned: historyLimit.maxUnpinned)
+            }
             history = library.history
         } catch { message("Couldn’t save changes. \(error.localizedDescription)") }
     }
@@ -169,6 +182,10 @@ final class ShelfStore: ObservableObject {
 
     func clearUnpinned() {
         change { $0.clips.removeAll { $0.boards.isEmpty } }
+    }
+
+    private func applyHistoryLimit() {
+        change { Library.trim(&$0, maxUnpinned: historyLimit.maxUnpinned) }
     }
 
     func selectBoard(number: Int) {

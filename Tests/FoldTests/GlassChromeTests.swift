@@ -356,6 +356,64 @@ final class GlassChromeTests: XCTestCase {
     }
 
     @MainActor
+    func testPanelClearControlContrastHoverAndLabelGap() throws {
+        let source = try viewSource("GlassStyle.swift")
+        XCTAssertTrue(source.contains("struct ClearLabeledButton"))
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let frames = FrameStore()
+            let probe = PanelClearHeaderProbe(frameStore: frames)
+            let shot = try captureWindow(probe, size: PanelClearHeaderLayout.canvas, scheme: scheme, note: "panel clear \(scheme)")
+            let icon = try XCTUnwrap(frames.frames["clear.icon"], "\(scheme)")
+            let label = try XCTUnwrap(frames.frames["clear.label"], "\(scheme)")
+            XCTAssertGreaterThanOrEqual(label.minX - icon.maxX, 6, "\(scheme)")
+            let glassInk = try XCTUnwrap(pixel(shot, PanelClearHeaderLayout.glass), "\(scheme)")
+            let clearContrast = maxContrast(shot, in: icon, against: glassInk)
+            XCTAssertGreaterThanOrEqual(clearContrast, 4.5, "\(scheme)")
+            let button = try slice(source, from: "struct ClearLabeledButton", until: "struct PanelGlass")
+            XCTAssertTrue(button.contains("HoverPlateMetrics.opacity"))
+            let hovered = try capture(ClearLabeledHoverProbe(hovered: true), size: ClearHoverLayout.canvas, scheme: scheme)
+            let rested = try capture(ClearLabeledHoverProbe(hovered: false), size: ClearHoverLayout.canvas, scheme: scheme)
+            let center = try XCTUnwrap(pixel(hovered, ClearHoverLayout.center), "\(scheme)")
+            let restedCenter = try XCTUnwrap(pixel(rested, ClearHoverLayout.center), "\(scheme)")
+            XCTAssertGreaterThan(channelDelta(center, restedCenter), 2, "\(scheme)")
+        }
+    }
+
+    @MainActor
+    func testSettingsGeneralHistoryLimitAndClearContrast() throws {
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let frames = FrameStore()
+            let shot = try capture(SettingsGeneralProbeFrames(frameStore: frames), size: SettingsGeneralLayout.canvas, scheme: scheme)
+            let card = try XCTUnwrap(pixel(shot, SettingsGeneralLayout.cardGround), "\(scheme)")
+            let icon = try XCTUnwrap(frames.frames["clear.icon"], "\(scheme)")
+            let label = try XCTUnwrap(frames.frames["clear.label"], "\(scheme)")
+            let limit = try XCTUnwrap(frames.frames["settings.limit"], "\(scheme)")
+            XCTAssertGreaterThanOrEqual(label.minX - icon.maxX, 6, "\(scheme)")
+            let clearContrast = maxContrast(shot, in: icon, against: card)
+            let limitContrast = maxContrast(shot, in: limit, against: card)
+            XCTAssertGreaterThanOrEqual(clearContrast, 4.5, "clear \(scheme)")
+            XCTAssertGreaterThanOrEqual(limitContrast, 4.5, "limit \(scheme)")
+        }
+    }
+
+    @MainActor
+    func testFoldPreviewsExportPngAttachments() throws {
+        let folder = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent(".build/verification/fold-previews", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let tag = scheme == .dark ? "dark" : "light"
+            let panelShot = try capture(PanelClearHeaderProbe(frameStore: nil), size: PanelClearHeaderLayout.canvas, scheme: scheme, scale: 2)
+            let settingsShot = try capture(SettingsGeneralProbe(), size: SettingsGeneralLayout.canvas, scheme: scheme, scale: 2)
+            try attachPreview(panelShot, name: "panel-clear-header-\(tag)", folder: folder, test: self)
+            try attachPreview(settingsShot, name: "settings-general-\(tag)", folder: folder, test: self)
+        }
+    }
+
+    @MainActor
     func testHistoryHoverClearsOnQueryBoardRemovalAndReopen() throws {
         let panel = try viewSource("HistorySplitView.swift")
         XCTAssertTrue(panel.contains("hovered: hoveredID == clip.id"))
@@ -1655,12 +1713,135 @@ private struct SettingsClearProbe: View {
             FlatCard(radius: 14)
                 .frame(width: 240, height: 88)
                 .offset(x: 24, y: 24)
-            Text("Clear")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(ClearInk())
-                .frame(width: 90, height: 28, alignment: .leading)
-                .offset(x: 44, y: 52)
+            ClearLabeledButton(action: {})
+                .offset(x: 34, y: 44)
         }
         .frame(width: SettingsClearLayout.canvas.width, height: SettingsClearLayout.canvas.height, alignment: .topLeading)
     }
+}
+
+private enum PanelClearHeaderLayout {
+    static let canvas = CGSize(width: 520, height: 64)
+    static let glass = CGPoint(x: 400, y: 32)
+}
+
+private struct PanelClearHeaderProbe: View {
+    var frameStore: FrameStore?
+
+    var body: some View {
+        HStack(spacing: Metrics.labelGap) {
+            BoardChipBar(boards: [.favorites], selected: nil, onSelect: { _ in }, onCreate: {}, onRemove: { _ in })
+            Spacer(minLength: 0)
+            ClearLabeledButton {}
+            HeaderIcon(symbol: "pause.fill", tint: nil, label: "Pause Capture") {}
+            HeaderIcon(symbol: "gearshape", tint: nil, label: "Settings") {}
+        }
+        .padding(.horizontal, 14)
+        .frame(height: Metrics.headerHeight)
+        .frame(width: PanelClearHeaderLayout.canvas.width, height: PanelClearHeaderLayout.canvas.height)
+        .panelGlass(solid: true)
+        .coordinateSpace(name: "fold-canvas")
+        .onPreferenceChange(FramePreference.self) { frameStore?.merge($0) }
+    }
+}
+
+private enum ClearHoverLayout {
+    static let canvas = CGSize(width: 120, height: 50)
+    static let center = CGPoint(x: 60, y: 25)
+}
+
+private struct ClearLabeledHoverProbe: View {
+    var hovered: Bool
+
+    var body: some View {
+        ZStack {
+            Color.white
+            ClearLabeledButton(action: {})
+                .background {
+                    if hovered {
+                        Capsule().fill(Color.primary.opacity(HoverPlateMetrics.opacity))
+                    }
+                }
+        }
+        .frame(width: ClearHoverLayout.canvas.width, height: ClearHoverLayout.canvas.height)
+    }
+}
+
+private enum SettingsGeneralLayout {
+    static let canvas = CGSize(width: 420, height: 200)
+    static let cardGround = CGPoint(x: 340, y: 100)
+}
+
+private struct SettingsGeneralProbeFrames: View {
+    var frameStore: FrameStore
+
+    var body: some View {
+        SettingsGeneralProbe()
+            .coordinateSpace(name: "fold-canvas")
+            .onPreferenceChange(FramePreference.self) { frameStore.merge($0) }
+    }
+}
+
+private struct SettingsGeneralProbe: View {
+    @State private var historyLimit = HistoryLimit.unlimited
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color(.windowBackgroundColor)
+            VStack(spacing: 0) {
+                labeled(symbol: "tray.full", title: "History limit") {
+                    Picker("History limit", selection: $historyLimit) {
+                        ForEach(HistoryLimit.allCases) { limit in
+                            Text(limit.title).tag(limit)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .reportFrame("settings.limit")
+                }
+                hairline
+                HStack(spacing: 10) {
+                    ClearLabeledButton {}
+                    Spacer(minLength: Metrics.labelGap)
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+            }
+            .background { FlatCard(radius: 14) }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(24)
+        }
+        .frame(width: SettingsGeneralLayout.canvas.width, height: SettingsGeneralLayout.canvas.height, alignment: .topLeading)
+    }
+
+    private func labeled<Trailing: View>(symbol: String, title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13))
+                .foregroundStyle(GlassInk.readable)
+                .frame(width: 20)
+            Text(ShelfLabel.display(title))
+                .font(.system(size: 13))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: Metrics.labelGap)
+            trailing()
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+    }
+
+    private var hairline: some View {
+        Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1).padding(.leading, 44)
+    }
+}
+
+@MainActor
+private func attachPreview(_ shot: Shot, name: String, folder: URL, test: XCTestCase) throws {
+    let data = try XCTUnwrap(shot.rep.representation(using: .png, properties: [:]))
+    let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    test.add(attachment)
+    try data.write(to: folder.appendingPathComponent("\(name).png"))
 }

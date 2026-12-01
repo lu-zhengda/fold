@@ -290,7 +290,7 @@ final class ClipboardTests: XCTestCase {
         history.clips = Array(repeating: sample, count: 501)
         sample.boards.insert(Board.favorites.id)
         history.clips.append(sample)
-        Library.trim(&history)
+        Library.trim(&history, maxUnpinned: 500)
         XCTAssertEqual(history.clips.count, 501)
         XCTAssertEqual(history.clips.last?.boards, [Board.favorites.id])
     }

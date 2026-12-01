@@ -115,6 +115,57 @@ struct ClearInk: ShapeStyle {
     }
 }
 
+struct ClearLabeledButton: View {
+    var action: () -> Void
+    var interactive = true
+    @State private var hovered = false
+    @State private var pressed = false
+
+    var body: some View {
+        Button {
+            guard interactive else { return }
+            action()
+        } label: {
+            HStack(spacing: Metrics.chipSpacing) {
+                Image(systemName: "trash")
+                    .font(.system(size: 12, weight: .medium))
+                    .reportFrame("clear.icon")
+                Text(ShelfLabel.display("Clear"))
+                    .font(.system(size: 13, weight: .regular))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .reportFrame("clear.label")
+            }
+            .foregroundStyle(ClearInk())
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background {
+                if hovered || pressed {
+                    Capsule()
+                        .fill(Color.primary.opacity(pressed ? HoverPlateMetrics.pressedOpacity : HoverPlateMetrics.opacity))
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Clear")
+        .onContinuousHover { phase in
+            switch phase {
+            case .active:
+                hovered = true
+            case .ended:
+                hovered = false
+                pressed = false
+            }
+        }
+        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+            pressed = true
+        }.onEnded { _ in
+            pressed = false
+        })
+        .reportFrame("clear")
+    }
+}
+
 struct PanelGlass: ViewModifier {
     static let darkTint = 0.20
     static let darkScrim = 0.24

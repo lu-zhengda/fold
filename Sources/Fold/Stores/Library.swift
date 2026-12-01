@@ -105,7 +105,7 @@ final class Library {
             try update {
                 if let position { $0.clips.remove(at: position) }
                 $0.clips.insert(clip, at: 0)
-                Self.trim(&$0)
+                Self.trim(&$0, maxUnpinned: HistoryLimit.stored.maxUnpinned)
             }
         } catch {
             try? file.removeItem(at: url)
@@ -113,14 +113,13 @@ final class Library {
         }
     }
 
-    static func trim(_ history: inout History) {
-        var count = 0
-        var bytes = 0
-        history.clips = history.clips.filter {
-            guard $0.boards.isEmpty else { return true }
-            count += 1
-            bytes += $0.size
-            return count <= 500 && bytes <= 256 * 1024 * 1024
+    static func trim(_ history: inout History, maxUnpinned: Int?) {
+        guard let maxUnpinned else { return }
+        var kept = 0
+        history.clips = history.clips.filter { clip in
+            guard clip.boards.isEmpty else { return true }
+            kept += 1
+            return kept <= maxUnpinned
         }
     }
 }

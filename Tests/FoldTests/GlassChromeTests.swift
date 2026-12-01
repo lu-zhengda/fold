@@ -363,12 +363,12 @@ final class GlassChromeTests: XCTestCase {
         XCTAssertTrue(source.contains("struct ClearLabeledButton"))
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let frames = FrameStore()
-            let probe = PanelClearHeaderProbe(frameStore: frames)
-            let shot = try captureWindow(probe, size: PanelClearHeaderLayout.canvas, scheme: scheme, note: "panel clear \(scheme)")
+            let probe = PanelClearHeaderPreviewRoot(frameStore: frames)
+            let shot = try captureWindow(probe, size: PanelClearPreviewLayout.canvas, scheme: scheme, note: "panel clear \(scheme)")
             let icon = try XCTUnwrap(frames.frames["clear.icon"], "\(scheme)")
             let label = try XCTUnwrap(frames.frames["clear.label"], "\(scheme)")
             XCTAssertGreaterThanOrEqual(label.minX - icon.maxX, 6, "\(scheme)")
-            let glassInk = try XCTUnwrap(pixel(shot, PanelClearHeaderLayout.glass), "\(scheme)")
+            let glassInk = try XCTUnwrap(pixel(shot, PanelClearPreviewLayout.glass), "\(scheme)")
             let clearContrast = maxContrast(shot, in: icon, against: glassInk)
             XCTAssertGreaterThanOrEqual(clearContrast, 4.5, "\(scheme)")
             let button = try slice(source, from: "struct ClearLabeledButton", until: "struct PanelGlass")
@@ -380,7 +380,12 @@ final class GlassChromeTests: XCTestCase {
     func testSettingsGeneralHistoryLimitAndClearContrast() throws {
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let frames = FrameStore()
-            let shot = try capture(SettingsGeneralProbeFrames(frameStore: frames), size: SettingsGeneralLayout.canvas, scheme: scheme)
+            let shot = try captureWindow(
+                SettingsGeneralPreviewFrames(frameStore: frames),
+                size: SettingsGeneralLayout.canvas,
+                scheme: scheme,
+                note: "settings general \(scheme)"
+            )
             let card = try XCTUnwrap(pixel(shot, SettingsGeneralLayout.cardGround), "\(scheme)")
             let icon = try XCTUnwrap(frames.frames["clear.icon"], "\(scheme)")
             let label = try XCTUnwrap(frames.frames["clear.label"], "\(scheme)")
@@ -397,6 +402,24 @@ final class GlassChromeTests: XCTestCase {
     }
 
     @MainActor
+    func testHistoryLimitPickerIsNotUnsupportedPlaceholder() throws {
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let frames = FrameStore()
+            let shot = try captureWindow(
+                SettingsGeneralPreviewFrames(frameStore: frames),
+                size: SettingsGeneralLayout.canvas,
+                scheme: scheme,
+                note: "picker placeholder \(scheme)"
+            )
+            let picker = try XCTUnwrap(frames.frames["settings.limit"], "\(scheme)")
+            XCTAssertFalse(unsupportedControlYellowDominates(shot, in: picker), "\(scheme)")
+            let sample = try XCTUnwrap(pixel(shot, CGPoint(x: picker.midX, y: picker.midY)), "\(scheme)")
+            XCTAssertGreaterThanOrEqual(sample.green, 0.2, "\(scheme)")
+            XCTAssertLessThan(sample.green, 0.72, "\(scheme)")
+        }
+    }
+
+    @MainActor
     func testFoldPreviewsExportPngAttachments() throws {
         let folder = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -406,8 +429,25 @@ final class GlassChromeTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let tag = scheme == .dark ? "dark" : "light"
-            let panelShot = try capture(PanelClearHeaderProbe(frameStore: nil), size: PanelClearHeaderLayout.canvas, scheme: scheme, scale: 2)
-            let settingsShot = try capture(SettingsGeneralProbe(), size: SettingsGeneralLayout.canvas, scheme: scheme, scale: 2)
+            let panelShot = try captureWindow(
+                PanelClearHeaderPreviewRoot(),
+                size: PanelClearPreviewLayout.canvas,
+                scheme: scheme,
+                note: "preview panel \(scheme)",
+                scale: 2
+            )
+            let settingsShot = try captureWindow(
+                SettingsGeneralPreviewRoot(),
+                size: SettingsGeneralLayout.canvas,
+                scheme: scheme,
+                note: "preview settings \(scheme)",
+                scale: 2
+            )
+            let wallpaper = try XCTUnwrap(pixel(panelShot, PanelClearPreviewLayout.wallpaper), "\(scheme)")
+            XCTAssertGreaterThan(wallpaper.green, 0.85, "panel backdrop \(scheme)")
+            let card = try XCTUnwrap(pixel(settingsShot, SettingsGeneralLayout.cardGround), "\(scheme)")
+            let canvas = try XCTUnwrap(pixel(settingsShot, SettingsGeneralLayout.canvasGround), "\(scheme)")
+            XCTAssertGreaterThan(channelDelta(card, canvas), 4, "settings card \(scheme)")
             try attachPreview(panelShot, name: "panel-clear-header-\(tag)", folder: folder, test: self)
             try attachPreview(settingsShot, name: "settings-general-\(tag)", folder: folder, test: self)
         }
@@ -1136,12 +1176,19 @@ private func layoutWindow<V: View>(_ view: V, size: CGSize, scheme: ColorScheme,
 }
 
 @MainActor
-private func captureWindow<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, note: String) throws -> Shot {
+private func captureWindow<V: View>(
+    _ view: V,
+    size: CGSize,
+    scheme: ColorScheme,
+    note: String,
+    scale: CGFloat = 1
+) throws -> Shot {
     try withinGlassLimit(note: note) {
         let host = HiddenGlassWindow(root: markedWindowRoot(view, size: size, scheme: scheme), size: size)
         defer { host.close() }
         host.layoutExplicitly(scheme: scheme)
-        return try windowShot(host, size: size, note: note)
+        host.settle()
+        return try windowShot(host, size: size, note: note, scale: scale)
     }
 }
 
@@ -1169,10 +1216,31 @@ private func markedWindowRoot<V: View>(_ view: V, size: CGSize, scheme: ColorSch
 }
 
 @MainActor
-private func windowShot(_ host: HiddenGlassWindow, size: CGSize, note: String) throws -> Shot {
-    let rep = try XCTUnwrap(host.bitmap(), "\(note) bitmap")
+private func windowShot(_ host: HiddenGlassWindow, size: CGSize, note: String, scale: CGFloat = 1) throws -> Shot {
+    let rep = try XCTUnwrap(host.bitmap(scale: scale), "\(note) bitmap")
     let width = CGFloat(max(rep.pixelsWide, 1))
     return Shot(rep: rep, scale: width / size.width, flipY: blueAtBottom(rep), size: size)
+}
+
+private func unsupportedControlYellowDominates(_ shot: Shot, in rect: CGRect) -> Bool {
+    var marked = 0
+    var samples = 0
+    var y = rect.minY
+    while y < rect.maxY {
+        var x = rect.minX
+        while x < rect.maxX {
+            if let ink = pixel(shot, CGPoint(x: x, y: y)) {
+                samples += 1
+                if ink.red > 0.92, ink.green > 0.75, ink.blue < 0.35, ink.alpha > 0.75 {
+                    marked += 1
+                }
+            }
+            x += 2
+        }
+        y += 2
+    }
+    guard samples > 0 else { return false }
+    return Double(marked) / Double(samples) > 0.25
 }
 
 @discardableResult
@@ -1552,14 +1620,14 @@ private final class HiddenGlassWindow {
         host.view.layoutSubtreeIfNeeded()
     }
 
-    func bitmap() -> NSBitmapImageRep? {
+    func bitmap(scale: CGFloat = 1) -> NSBitmapImageRep? {
         let bounds = host.view.bounds
-        let wide = max(Int(bounds.width.rounded()), 1)
-        let high = max(Int(bounds.height.rounded()), 1)
-        guard wide > 1, high > 1, let rep = NSBitmapImageRep(
+        let pixelWide = max(Int((bounds.width * scale).rounded()), 1)
+        let pixelHigh = max(Int((bounds.height * scale).rounded()), 1)
+        guard pixelWide > 1, pixelHigh > 1, let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
-            pixelsWide: wide,
-            pixelsHigh: high,
+            pixelsWide: pixelWide,
+            pixelsHigh: pixelHigh,
             bitsPerSample: 8,
             samplesPerPixel: 4,
             hasAlpha: true,
@@ -1569,7 +1637,17 @@ private final class HiddenGlassWindow {
             bitsPerPixel: 0
         ) else { return nil }
         rep.size = bounds.size
-        host.view.cacheDisplay(in: bounds, to: rep)
+        host.view.layoutSubtreeIfNeeded()
+        if scale == 1 {
+            host.view.cacheDisplay(in: bounds, to: rep)
+            return rep
+        }
+        guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.cgContext.scaleBy(x: scale, y: scale)
+        host.view.display(bounds)
+        NSGraphicsContext.restoreGraphicsState()
         return rep
     }
 
@@ -1720,12 +1798,15 @@ private struct SettingsClearProbe: View {
     }
 }
 
-private enum PanelClearHeaderLayout {
-    static let canvas = CGSize(width: 520, height: 64)
-    static let glass = CGPoint(x: 400, y: 32)
+private enum PanelClearPreviewLayout {
+    static let canvas = CGSize(width: 552, height: 96)
+    static let wallpaper = CGPoint(x: 8, y: 88)
+    static let glass = CGPoint(x: 400, y: 48)
+    static let panelOrigin = CGPoint(x: 16, y: 16)
+    static let panelSize = CGSize(width: 520, height: Metrics.headerHeight)
 }
 
-private struct PanelClearHeaderProbe: View {
+private struct PanelClearHeaderContent: View {
     var frameStore: FrameStore?
 
     var body: some View {
@@ -1738,25 +1819,83 @@ private struct PanelClearHeaderProbe: View {
         }
         .padding(.horizontal, 14)
         .frame(height: Metrics.headerHeight)
-        .frame(width: PanelClearHeaderLayout.canvas.width, height: PanelClearHeaderLayout.canvas.height)
-        .panelGlass(solid: true)
+        .frame(width: PanelClearPreviewLayout.panelSize.width)
         .coordinateSpace(name: "fold-canvas")
         .onPreferenceChange(FramePreference.self) { frameStore?.merge($0) }
+    }
+}
+
+private struct PanelClearHeaderChrome: View {
+    var frameStore: FrameStore?
+
+    var body: some View {
+        PanelClearHeaderContent(frameStore: frameStore)
+            .frame(width: PanelClearPreviewLayout.panelSize.width, height: PanelClearPreviewLayout.panelSize.height)
+            .panelGlass()
+            .mask(RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
+            .background { PanelCorners() }
+    }
+}
+
+private struct PanelClearHeaderPreviewRoot: View {
+    var frameStore: FrameStore?
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            FoldPreviewWallpaper()
+            FoldPreviewMarker()
+            PanelClearHeaderChrome(frameStore: frameStore)
+                .offset(x: PanelClearPreviewLayout.panelOrigin.x, y: PanelClearPreviewLayout.panelOrigin.y)
+        }
+        .frame(width: PanelClearPreviewLayout.canvas.width, height: PanelClearPreviewLayout.canvas.height, alignment: .topLeading)
+    }
+}
+
+private struct FoldPreviewWallpaper: View {
+    var body: some View {
+        Color(.sRGB, red: 1, green: 0.93, blue: 0.1, opacity: 1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct FoldPreviewMarker: View {
+    var body: some View {
+        Color.blue.frame(width: 8, height: 8)
     }
 }
 
 private enum SettingsGeneralLayout {
     static let canvas = CGSize(width: 420, height: 200)
     static let cardGround = CGPoint(x: 340, y: 100)
+    static let canvasGround = CGPoint(x: 40, y: 100)
 }
 
-private struct SettingsGeneralProbeFrames: View {
+private struct SettingsGeneralPreviewFrames: View {
     var frameStore: FrameStore
 
     var body: some View {
-        SettingsGeneralProbe()
+        SettingsGeneralPreviewRoot()
             .coordinateSpace(name: "fold-canvas")
             .onPreferenceChange(FramePreference.self) { frameStore.merge($0) }
+    }
+}
+
+private struct SettingsGeneralPreviewRoot: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            settingsPreviewCanvas(scheme)
+            FoldPreviewMarker()
+            SettingsGeneralProbe()
+        }
+        .frame(width: SettingsGeneralLayout.canvas.width, height: SettingsGeneralLayout.canvas.height, alignment: .topLeading)
+    }
+
+    private func settingsPreviewCanvas(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(.sRGB, red: 0.12, green: 0.12, blue: 0.12, opacity: 1)
+            : Color(.sRGB, red: 0.86, green: 0.86, blue: 0.88, opacity: 1)
     }
 }
 
@@ -1765,7 +1904,6 @@ private struct SettingsGeneralProbe: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color(.windowBackgroundColor)
             VStack(spacing: 0) {
                 labeled(symbol: "tray.full", title: "History limit") {
                     Picker("History limit", selection: $historyLimit) {

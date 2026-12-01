@@ -453,7 +453,13 @@ final class GlassChromeTests: XCTestCase {
             let valueInk = try XCTUnwrap(pixel(settingsCheck, CGPoint(x: picker.maxX - 12, y: picker.midY)), "\(scheme)")
             XCTAssertGreaterThan(valueInk.alpha, 0.5, "picker value ink \(scheme)")
             try assertPreviewUpright(panelCheck, frames: panelFrames, controls: ["clear.icon", "clear.label"], note: "panel \(scheme)")
-            try assertPreviewUpright(settingsCheck, frames: settingsFrames, controls: ["settings.limit.label", "settings.limit"], note: "settings \(scheme)")
+            try assertPreviewUpright(
+                settingsCheck,
+                frames: settingsFrames,
+                controls: ["settings.limit.label", "settings.limit"],
+                note: "settings \(scheme)",
+                checkExportBands: false
+            )
             let panelShot = try captureWindow(
                 PanelClearHeaderPreviewRoot(frameStore: panelFrames),
                 size: PanelClearPreviewLayout.canvas,
@@ -469,7 +475,13 @@ final class GlassChromeTests: XCTestCase {
                 scale: 2
             )
             try assertPreviewUpright(panelShot, frames: panelFrames, controls: ["clear.icon", "clear.label"], note: "panel export \(scheme)")
-            try assertPreviewUpright(settingsShot, frames: settingsFrames, controls: ["settings.limit.label", "settings.limit"], note: "settings export \(scheme)")
+            try assertPreviewUpright(
+                settingsShot,
+                frames: settingsFrames,
+                controls: ["settings.limit.label", "settings.limit"],
+                note: "settings export \(scheme)",
+                checkExportBands: false
+            )
             try attachPreview(panelShot, name: "panel-clear-header-\(tag)", folder: folder, test: self)
             try attachPreview(settingsShot, name: "settings-general-\(tag)", folder: folder, test: self)
         }
@@ -1259,15 +1271,30 @@ private func flipBitmapVertically(_ rep: NSBitmapImageRep) -> NSBitmapImageRep? 
 }
 
 @MainActor
-private func assertPreviewUpright(_ shot: Shot, frames: FrameStore, controls: [String], note: String) throws {
+private func assertPreviewUpright(
+    _ shot: Shot,
+    frames: FrameStore,
+    controls: [String],
+    note: String,
+    checkExportBands: Bool = true
+) throws {
     let anchor = try XCTUnwrap(controls.compactMap { frames.frames[$0] }.first, note)
     XCTAssertLessThan(anchor.midY, shot.size.height * 0.75, "control belongs in upper canvas \(note)")
     let controlInk = try XCTUnwrap(pixel(shot, CGPoint(x: anchor.midX, y: anchor.midY)), note)
     XCTAssertGreaterThan(controlInk.alpha, 0.4, "control ink visible \(note)")
     let export = flipBitmapVertically(shot.rep) ?? shot.rep
-    let top = try XCTUnwrap(export.colorAt(x: export.pixelsWide / 2, y: export.pixelsHigh - 3).flatMap(rgba), note)
-    let bottom = try XCTUnwrap(export.colorAt(x: export.pixelsWide / 2, y: 2).flatMap(rgba), note)
-    XCTAssertGreaterThan(channelDelta(top, bottom), 0.5, "exported png rows differ \(note)")
+    if checkExportBands {
+        let top = try XCTUnwrap(export.colorAt(x: export.pixelsWide / 2, y: export.pixelsHigh - 3).flatMap(rgba), note)
+        let bottom = try XCTUnwrap(export.colorAt(x: export.pixelsWide / 2, y: 2).flatMap(rgba), note)
+        XCTAssertGreaterThan(channelDelta(top, bottom), 0.5, "exported png rows differ \(note)")
+    } else {
+        let cardX = min(max(Int(80 * shot.scale), 0), export.pixelsWide - 1)
+        let canvasX = min(max(export.pixelsWide - Int(40 * shot.scale), 0), export.pixelsWide - 1)
+        let midY = export.pixelsHigh / 2
+        let cardInk = try XCTUnwrap(export.colorAt(x: cardX, y: midY).flatMap(rgba), note)
+        let canvasInk = try XCTUnwrap(export.colorAt(x: canvasX, y: midY).flatMap(rgba), note)
+        XCTAssertGreaterThan(channelDelta(cardInk, canvasInk), 2, "settings card visible in export \(note)")
+    }
     let sampleX = min(max(Int(anchor.midX * shot.scale), 0), export.pixelsWide - 1)
     let sampleY = min(max(export.pixelsHigh - 1 - Int(anchor.midY * shot.scale), 0), export.pixelsHigh - 1)
     let topHeader = try XCTUnwrap(export.colorAt(x: sampleX, y: sampleY).flatMap(rgba), note)

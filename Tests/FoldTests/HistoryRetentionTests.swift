@@ -55,10 +55,14 @@ final class HistoryRetentionTests: XCTestCase {
 
     private func stripUnpinnedLimitField(folder: URL) throws {
         let index = folder.appendingPathComponent("History.plist")
-        var plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: index)) as? [String: Any]
-        plist?.removeValue(forKey: "unpinnedLimit")
-        let data = try PropertyListSerialization.data(fromPropertyList: plist as Any, format: .binary, options: 0)
-        try data.write(to: index, options: .atomic)
+        var format = PropertyListSerialization.PropertyListFormat.binary
+        guard var plist = try PropertyListSerialization.propertyList(
+            from: Data(contentsOf: index),
+            format: &format
+        ) as? [String: Any] else { return }
+        plist.removeValue(forKey: "unpinnedLimit")
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+        try data.write(to: index, options: Data.WritingOptions.atomic)
     }
 
     private func historyIndex(folder: URL) -> URL {
@@ -171,7 +175,7 @@ final class HistoryRetentionTests: XCTestCase {
         let folder = tempLibrary()
         defer { try? FileManager.default.removeItem(at: folder) }
         let pinned = datedClip(preview: "Pinned", age: 1, boards: [Board.favorites.id])
-        var clips = (0..<6).map { datedClip(preview: "U\($0)", age: TimeInterval($0)) } + [pinned]
+        let clips = (0..<6).map { datedClip(preview: "U\($0)", age: TimeInterval($0)) } + [pinned]
         let store = try openStore(folder: folder) { $0.clips = clips }
         store.historyLimit = .hundred
         store.change { history in

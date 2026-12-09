@@ -37,7 +37,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         rememberExternalApp(NSWorkspace.shared.frontmostApplication)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated(_:)),
                                                          name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        installEditMenu()
+        installMainMenu()
         store.start()
         _ = settings
         panel = ShelfPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: false)
@@ -300,19 +300,24 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func installEditMenu() {
-        let main = NSMenu()
-        let appMenu = NSMenu()
-        let quit = appMenu.addItem(withTitle: "Quit Fold", action: #selector(quit), keyEquivalent: "q")
-        quit.target = self
-        let appItem = main.addItem(withTitle: "Fold", action: nil, keyEquivalent: "")
-        appItem.submenu = appMenu
-        let menu = NSMenu(title: "Edit")
-        for (title, selector, key) in [("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
-            menu.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)
+    private func installMainMenu() {
+        MainMenu.install(
+            on: NSApplication.shared,
+            target: self,
+            actions: MainMenu.Actions(
+                checkForUpdates: #selector(checkForUpdates),
+                openSettings: #selector(openSettings),
+                quit: #selector(quit)
+            )
+        )
+    }
+}
+
+extension FoldDelegate: NSMenuItemValidation {
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(checkForUpdates) {
+            return settings.canCheck
         }
-        let item = main.addItem(withTitle: "Edit", action: nil, keyEquivalent: "")
-        item.submenu = menu
-        NSApp.mainMenu = main
+        return true
     }
 }

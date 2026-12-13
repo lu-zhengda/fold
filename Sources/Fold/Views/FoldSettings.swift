@@ -2,10 +2,12 @@ import ApplicationServices
 import ServiceManagement
 import Sparkle
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
     case general
     case capture
+    case privacy
     case pinboards
 
     var id: String { rawValue }
@@ -14,6 +16,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: "General"
         case .capture: "Capture"
+        case .privacy: "Private Clips"
         case .pinboards: "Pinboards"
         }
     }
@@ -22,6 +25,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape"
         case .capture: "doc.on.clipboard"
+        case .privacy: "lock.fill"
         case .pinboards: "pin"
         }
     }
@@ -30,6 +34,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: .gray
         case .capture: .blue
+        case .privacy: .purple
         case .pinboards: .orange
         }
     }
@@ -37,6 +42,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
 @MainActor
 final class FoldSettings: ObservableObject {
+    @Published var page = SettingsPage.general
     private let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
     @Published private(set) var loginStatus = SMAppService.mainApp.status
     @Published private(set) var loginError: String?
@@ -44,6 +50,7 @@ final class FoldSettings: ObservableObject {
     @Published private(set) var canCheck = false
 
     init() {
+        guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil else { return }
         let updater = controller.updater
         if updater.automaticallyChecksForUpdates && !updater.automaticallyDownloadsUpdates {
             updater.automaticallyChecksForUpdates = false
@@ -91,44 +98,38 @@ final class FoldSettings: ObservableObject {
 }
 
 enum SettingsChrome {
-    static let sidebar: CGFloat = 200
-    static let divider: CGFloat = 1
+    static let sidebar: CGFloat = 174
     static let pagePadding: CGFloat = 24
-    static let listWidth: CGFloat = 280
-    static let columnSpacing: CGFloat = 24
-    static let margin: CGFloat = 16
-    static let minHeight: CGFloat = 640
-    static let previewScaleFloor: CGFloat = 0.8
-    static let cardMargin: CGFloat = 16
-    static var cardWidth: CGFloat { Metrics.panelWidth + cardMargin * 2 }
-    static var cardHeight: CGFloat { Metrics.panelHeight + cardMargin * 2 }
-    static var previewOrigin: CGFloat {
-        sidebar + divider + pagePadding + listWidth + columnSpacing
-    }
-    static var minWidth: CGFloat {
-        (previewOrigin + cardWidth * previewScaleFloor + pagePadding).rounded(.up)
-    }
+    static let minHeight: CGFloat = 490
+    static let minWidth: CGFloat = 690
 }
 
 struct FoldSettingsView: View {
     @ObservedObject var settings: FoldSettings
     @ObservedObject var store: ShelfStore
     var enablePaste: () -> Void = {}
+    var openBoard: (UUID) -> Void = { _ in }
     var frameStore: FrameStore? = nil
-    @State private var page: SettingsPage
+    private var page: SettingsPage { settings.page }
     @State private var selectedBoardID: UUID?
     @State private var creatingBoard = false
     @State private var boardName = ""
     @State private var confirmRemove = false
+    @State private var renamingBoard: Board?
+    @State private var addingClips: Board?
+    @State private var shortcutWarning: String?
+    @State private var clearing: ClearScope?
+    @State private var pendingChange: RetentionChange?
     @State private var automaticInsertion = UserDefaults.standard.object(forKey: "automaticInsertion") as? Bool ?? true
     @State private var axTrusted = AXIsProcessTrusted()
 
-    init(settings: FoldSettings, store: ShelfStore, enablePaste: @escaping () -> Void = {}, frameStore: FrameStore? = nil, initialPage: SettingsPage = .general) {
+    init(settings: FoldSettings, store: ShelfStore, enablePaste: @escaping () -> Void = {}, openBoard: @escaping (UUID) -> Void = { _ in }, frameStore: FrameStore? = nil, initialPage: SettingsPage? = nil) {
         self.settings = settings
         self.store = store
         self.enablePaste = enablePaste
+        self.openBoard = openBoard
         self.frameStore = frameStore
-        _page = State(initialValue: initialPage)
+        if let initialPage { settings.page = initialPage }
         _selectedBoardID = State(initialValue: store.history.boards.first?.id)
     }
 
@@ -136,7 +137,14 @@ struct FoldSettingsView: View {
         HStack(spacing: 0) {
             sidebar
             Divider()
-            detail
+            VStack(alignment: .leading, spacing: 0) {
+                if let notice = store.notice {
+                    Text(notice)
+                        .font(.callout).foregroundStyle(GlassInk.readable)
+                        .padding(.horizontal, 24).padding(.top, 12)
+                }
+                detail
+            }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(minWidth: SettingsChrome.minWidth, minHeight: SettingsChrome.minHeight)
@@ -156,7 +164,7 @@ struct FoldSettingsView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(SettingsPage.allCases) { item in
-                Button { page = item } label: { sidebarLabel(item) }
+                Button { settings.page = item } label: { sidebarLabel(item) }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(page == item ? .isSelected : [])
             }
@@ -198,175 +206,437 @@ struct FoldSettingsView: View {
         switch page {
         case .general: general
         case .capture: capture
+        case .privacy: privacy
         case .pinboards: pinboards
         }
     }
 
-    private var general: some View {
+    private func pageContent<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                card {
-                    labeledRow(symbol: "power", title: "Open at Login") {
-                        if settings.loginStatus == .requiresApproval {
-                            Button("Allow") { SMAppService.openSystemSettingsLoginItems() }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Allow Fold in Login Items")
-                        }
-                        Toggle("Open at Login", isOn: Binding(get: { settings.loginStatus == .enabled || settings.loginStatus == .requiresApproval }, set: settings.setStartAtLogin))
-                            .toggleStyle(.switch)
-                            .labelsHidden()
+                Text(title).font(.title2.bold())
+                content()
+            }
+            .frame(maxWidth: 600, alignment: .leading)
+            .padding(SettingsChrome.pagePadding)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12))
+            .lineSpacing(2)
+            .foregroundStyle(GlassInk.readable)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14).padding(.bottom, 12)
+    }
+
+    private var general: some View {
+        pageContent("General") {
+            card {
+                labeledRow(symbol: "power", title: "Open at Login") {
+                    if settings.loginStatus == .requiresApproval {
+                        Button("Allow") { SMAppService.openSystemSettingsLoginItems() }
+                            .accessibilityLabel("Allow Fold in Login Items")
                     }
-                    if let error = settings.loginError {
-                        Text(error).font(.system(size: 12)).foregroundStyle(GlassInk.readable).lineLimit(1).padding(.horizontal, 14).padding(.bottom, 8)
-                    }
-                    hairline
-                    labeledRow(symbol: "keyboard", title: "Shortcut") {
-                        Text("\u{2303}\u{2325}V")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(GlassInk.readable)
-                    }
-                    hairline
-                    labeledRow(symbol: "arrow.down.doc", title: "Auto Paste") {
-                        Toggle("Auto Paste", isOn: autoPaste)
-                            .toggleStyle(.switch)
-                            .labelsHidden()
-                    }
-                    hairline
-                    labeledRow(symbol: "tray.full", title: "History limit") {
-                        Picker("History limit", selection: $store.historyLimit) {
-                            ForEach(HistoryLimit.allCases) { limit in
-                                Text(limit.title).tag(limit)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                        .accessibilityLabel("History limit")
-                    }
-                    hairline
-                    HStack(spacing: 10) {
-                        ClearLabeledButton { store.clearUnpinned() }
-                        Spacer(minLength: Metrics.labelGap)
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 44)
+                    Toggle("Open at Login", isOn: Binding(get: { settings.loginStatus == .enabled || settings.loginStatus == .requiresApproval }, set: settings.setStartAtLogin))
+                        .toggleStyle(.switch).labelsHidden()
                 }
-                card {
-                    labeledRow(symbol: "info.circle", title: "Version") {
-                        Text(settings.versionLabel).font(.system(size: 13)).foregroundStyle(GlassInk.readable).lineLimit(1)
+                if let error = settings.loginError { caption(error) }
+                hairline
+                labeledRow(symbol: "sidebar.right", title: "Compact Shelf") {
+                    Toggle("Compact Shelf", isOn: $store.preferences.compact).toggleStyle(.switch).labelsHidden()
+                }
+                caption("Start with search and a list. Press Space to show or hide the preview.")
+                hairline
+                labeledRow(symbol: "arrow.down.doc", title: "Auto Paste") {
+                    if automaticInsertion && !axTrusted {
+                        Button("Allow Accessibility…", action: enablePaste)
                     }
-                    hairline
-                    labeledRow(symbol: "arrow.triangle.2.circlepath", title: "Auto Update") {
-                        Toggle("Auto Update", isOn: Binding(get: { settings.installsAutomatically }, set: settings.setAutomaticInstallation))
-                            .toggleStyle(.switch)
-                            .labelsHidden()
-                    }
-                    hairline
-                    labeledRow(symbol: "checkmark.seal", title: "Updates") {
-                        Button("Check", action: settings.checkNow)
-                            .buttonStyle(.plain)
-                            .disabled(!settings.canCheck)
-                    }
+                    Toggle("Auto Paste", isOn: autoPaste).toggleStyle(.switch).labelsHidden()
+                }
+                if automaticInsertion && axTrusted {
+                    caption("Return pastes into the previous app. Command-C only copies.")
+                } else if automaticInsertion {
+                    caption("Return copies. Press ⌘V to paste. To paste directly, allow Fold in Privacy & Security → Accessibility.")
+                } else {
+                    caption("Return copies the selected clip. Press ⌘V to paste.")
                 }
             }
-            .frame(maxWidth: 560, alignment: .leading)
-            .padding(24)
+            shortcutCard
+            card {
+                labeledRow(symbol: "arrow.triangle.2.circlepath", title: "Automatic Updates") {
+                    Toggle("Automatic Updates", isOn: Binding(get: { settings.installsAutomatically }, set: settings.setAutomaticInstallation))
+                        .toggleStyle(.switch).labelsHidden()
+                }
+                hairline
+                labeledRow(symbol: "info.circle", title: "Fold \(settings.versionLabel)") {
+                    Button("Check for Updates…", action: settings.checkNow)
+                        .disabled(!settings.canCheck)
+                }
+            }
         }
-        .scrollIndicators(.hidden)
+    }
+
+    private var shortcutCard: some View {
+        card {
+            labeledRow(symbol: "keyboard", title: "Open Fold") {
+                if store.preferences.shelfShortcut != .shelf {
+                    Button("Reset") {
+                        if GlobalShortcut.shelf.conflicts(with: store.preferences.previousShortcut) {
+                            shortcutWarning = "Paste Previous is using the default shortcut."
+                        } else {
+                            store.preferences.shelfShortcut = .shelf
+                            shortcutWarning = nil
+                        }
+                    }.buttonStyle(.plain)
+                }
+                recorder(previous: false)
+            }
+            hairline
+            labeledRow(symbol: "clock.arrow.circlepath", title: "Paste Previous") {
+                if store.preferences.previousShortcut != nil {
+                    Button("Remove") { store.preferences.previousShortcut = nil; shortcutWarning = nil }.buttonStyle(.plain)
+                }
+                recorder(previous: true)
+            }
+            if let shortcutWarning {
+                caption(shortcutWarning)
+            } else if !store.shortcutAvailable || !store.previousShortcutAvailable {
+                caption("\(store.shortcutAvailable ? "Paste Previous" : "Open Fold") is unavailable. Choose a shortcut that another app isn’t using.")
+            } else {
+                caption("Paste Previous restores the clip you just replaced. Private clips still require authentication.")
+            }
+        }
+    }
+
+    private func recorder(previous: Bool) -> some View {
+        ShortcutRecorder(
+            label: previous ? "Paste Previous shortcut" : "Open Fold shortcut",
+            shortcut: previous ? store.preferences.previousShortcut : store.preferences.shelfShortcut,
+            conflict: previous ? store.preferences.shelfShortcut : store.preferences.previousShortcut,
+            apply: { value in
+                if previous { store.preferences.previousShortcut = value }
+                else { store.preferences.shelfShortcut = value }
+            },
+            changed: { store.recordingShortcut = $0 },
+            warn: { shortcutWarning = $0 }
+        )
+        .frame(width: 132, height: 28)
     }
 
     private var capture: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                card {
-                    labeledRow(symbol: "doc.on.clipboard", title: "Capture") {
-                        Toggle("Capture", isOn: Binding(get: { !store.paused }, set: { store.paused = !$0 }))
-                            .toggleStyle(.switch)
-                            .labelsHidden()
+        pageContent("Capture") {
+            card {
+                labeledRow(symbol: "doc.on.clipboard", title: "Save Clipboard History") {
+                    if !store.paused {
+                        Menu("Pause") {
+                            Button("For 15 Minutes") { store.pause(for: 900) }
+                            Button("For 1 Hour") { store.pause(for: 3_600) }
+                        }.fixedSize()
                     }
+                    Toggle("Save Clipboard History", isOn: Binding(get: { !store.paused }, set: { store.paused = !$0 }))
+                        .toggleStyle(.switch).labelsHidden()
+                }
+                if store.captureDenied {
+                    caption("Clipboard access is off. Allow Fold in System Settings → Privacy & Security → Paste from Other Apps.")
+                    Button("Open System Settings…") {
+                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences") {
+                            NSWorkspace.shared.openApplication(at: url, configuration: .init())
+                        }
+                    }.padding(.bottom, 12)
+                } else if let date = store.resumeDate {
+                    caption("Capture resumes at \(date.formatted(date: .omitted, time: .shortened)). Copies made while paused stay out of history.")
+                } else if store.paused {
+                    caption("Capture is paused until you turn it back on.")
+                }
+                hairline
+                labeledRow(symbol: "text.viewfinder", title: "Search Text in Images") {
+                    Toggle("Search Text in Images", isOn: $store.preferences.recognizeText)
+                        .toggleStyle(.switch).labelsHidden()
+                }
+                caption("Recognize text on this Mac. Fold skips private images and removes recognized text when you turn this off.")
+            }
+            historyCard
+            card {
+                labeledRow(symbol: "minus.circle", title: "Excluded Apps") {
+                    Button("Add App…", action: addExcludedApp)
+                }
+                caption("Ignore new copies when one of these apps is in front. Switching apps immediately after copying can affect detection.")
+                ForEach(store.preferences.excludedApps.keys.sorted(), id: \.self) { bundleID in
                     hairline
-                    labeledRow(symbol: "clock", title: "History") {
-                        Text("\(store.history.clips.count) clips · \(HistoryStats.byteLabel(store.history))")
-                            .font(.system(size: 13))
-                            .foregroundStyle(GlassInk.readable)
-                            .lineLimit(1)
+                    HStack(spacing: 8) {
+                        SourceIcon(bundleID: bundleID)
+                        Text(store.preferences.excludedApps[bundleID] ?? bundleID).lineLimit(1)
+                        Spacer()
+                        Button("Remove") { store.preferences.excludedApps[bundleID] = nil }
+                            .accessibilityLabel("Remove \(store.preferences.excludedApps[bundleID] ?? bundleID) from exclusions")
                     }
+                    .padding(.horizontal, 14).frame(height: 42)
                 }
             }
-            .frame(maxWidth: 560, alignment: .leading)
-            .padding(24)
         }
-        .scrollIndicators(.hidden)
+        .confirmHistoryRemoval(scope: $clearing) { store.clearUnpinned($0) }
+        .alert(item: $pendingChange) { change in
+            let count = change.removalCount(in: store)
+            return Alert(
+                title: Text("Delete \(count) older \(count == 1 ? "clip" : "clips")?"),
+                message: Text("This new limit applies immediately and permanently removes older unpinned clips. Pinned clips stay."),
+                primaryButton: .destructive(Text("Apply Limit")) { change.apply(to: store) },
+                secondaryButton: .cancel()
+            )
+        }
+    }
+
+    private func request(_ change: RetentionChange) {
+        if change.removalCount(in: store) > 0 { pendingChange = change }
+        else { change.apply(to: store) }
+    }
+
+    private var historyCard: some View {
+        card {
+            labeledRow(symbol: "tray.full", title: "History limit") {
+                Picker("History limit", selection: Binding(get: { store.historyLimit }, set: { request(.limit($0)) })) {
+                    ForEach(HistoryLimit.allCases) { limit in Text(limit.title).tag(limit) }
+                }
+                .labelsHidden().fixedSize()
+            }
+            hairline
+            labeledRow(symbol: "calendar", title: "Keep Unpinned Clips") {
+                Picker("Keep Unpinned Clips", selection: Binding(get: { store.preferences.retentionDays }, set: { request(.days($0)) })) {
+                    Text("No age limit").tag(0)
+                    Text("24 hours").tag(1)
+                    ForEach([7, 30, 90, 365], id: \.self) { Text("\($0) days").tag($0) }
+                }
+                .labelsHidden().fixedSize()
+            }
+            caption("Unpinned clips share a 256 MiB limit. Favorites and other pinned clips are exempt from all limits.")
+            hairline
+            HStack(spacing: 8) {
+                Text("\(store.history.clips.count) clips · \(HistoryStats.byteLabel(store.history))")
+                    .foregroundStyle(GlassInk.readable)
+                Spacer()
+                ClearLabeledButton(count: store.unpinnedCount) { clearing = ClearScope(store.history) }
+                    .disabled(store.unpinnedCount == 0)
+            }
+            .padding(.horizontal, 14).frame(minHeight: 44)
+        }
+    }
+
+    private func addExcludedApp() {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.applicationBundle]
+        picker.directoryURL = FileManager.default.urls(for: .applicationDirectory, in: .localDomainMask).first
+        picker.canChooseDirectories = false
+        picker.allowsMultipleSelection = true
+        picker.prompt = "Exclude"
+        guard picker.runModal() == .OK else { return }
+        for url in picker.urls {
+            guard let id = Bundle(url: url)?.bundleIdentifier else {
+                store.message("Couldn’t identify this app.")
+                continue
+            }
+            store.preferences.excludedApps[id] = url.deletingPathExtension().lastPathComponent
+        }
+    }
+
+    private var privacy: some View {
+        pageContent("Private Clips") {
+            card {
+                labeledRow(symbol: "lock.doc", title: "Save Private Clips") {
+                    Toggle("Save Private Clips", isOn: $store.preferences.includePrivate)
+                        .toggleStyle(.switch).labelsHidden()
+                }
+                caption(store.preferences.includePrivate
+                    ? "Fold saves copies marked confidential and masks likely passwords, keys, tokens and verification codes. Detection can miss a secret. Use Make Private in Actions (⌘K) for any clip."
+                    : "New copies marked confidential or recognized as sensitive will be skipped. Existing private clips stay protected.")
+                hairline
+                labeledRow(symbol: "eye.slash", title: "Private Previews") {
+                    Text("Hidden").foregroundStyle(GlassInk.readable)
+                }
+                caption("Search by name, source or category. Reveal shows a clip for up to 15 seconds. Copy and paste work while the preview stays hidden.")
+            }
+            card {
+                labeledRow(symbol: "touchid", title: "Require Authentication") {
+                    Picker("Require Authentication", selection: $store.preferences.sessionSeconds) {
+                        Text("Every time").tag(0)
+                        Text("After 30 seconds").tag(30)
+                        Text("After 1 minute").tag(60)
+                        Text("After 5 minutes").tag(300)
+                    }.labelsHidden().fixedSize()
+                }
+                hairline
+                labeledRow(symbol: "timer", title: "Clear Restored Clipboard") {
+                    Picker("Clear Restored Clipboard", selection: $store.preferences.clipboardSeconds) {
+                        Text("After 15 seconds").tag(15)
+                        Text("After 30 seconds").tag(30)
+                        Text("After 1 minute").tag(60)
+                        Text("After 2 minutes").tag(120)
+                    }.labelsHidden().fixedSize()
+                }
+                caption("Fold clears a private clip it restored only if the clipboard is unchanged. Your saved copy stays in history.")
+                hairline
+                labeledRow(symbol: "lock", title: "Lock on Sleep or Screen Lock") {
+                    Button("Lock Now") {
+                        store.lockPrivateClips()
+                        store.message("Private clips locked.")
+                    }
+                }
+                caption("Unlock with Touch ID or your Mac password. Fold always locks when the Mac sleeps, locks or switches users.")
+            }
+            Label("Fold encrypts history on this Mac using a key in your login keychain. Private clips follow the same retention rules as other clips.", systemImage: "lock.shield")
+                .font(.callout).foregroundStyle(GlassInk.readable).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var pinboards: some View {
-        HStack(alignment: .top, spacing: SettingsChrome.columnSpacing) {
-            VStack(alignment: .leading, spacing: 12) {
-                card {
-                    if store.history.boards.isEmpty {
-                        labeledRow(symbol: "pin", title: "Pinboards") { EmptyView() }
-                    } else {
-                        ForEach(Array(store.history.boards.enumerated()), id: \.element.id) { index, board in
-                            if index > 0 { hairline }
-                            Button { selectedBoardID = board.id } label: {
-                                labeledRow(symbol: board.id == Board.favorites.id ? "star" : "pin", title: board.name) {
-                                    Text("\(store.history.clips.filter { $0.boards.contains(board.id) }.count)")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(GlassInk.readable)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .background { if selectedBoardID == board.id { Rectangle().fill(Color.primary.opacity(0.06)) } }
-                            .accessibilityAddTraits(selectedBoardID == board.id ? .isSelected : [])
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Pinboards").font(.title2.bold())
+                Spacer()
+                Button("New Pinboard", systemImage: "plus") {
+                    boardName = ""
+                    renamingBoard = nil
+                    creatingBoard = true
                 }
-                HStack(spacing: 4) {
-                    HeaderIcon(symbol: "plus", tint: nil, label: "New Pinboard") {
-                        boardName = ""
-                        creatingBoard = true
+                .popover(isPresented: $creatingBoard, arrowEdge: .bottom) { boardForm }
+            }
+            ScrollView {
+                card {
+                    ForEach(Array(store.history.boards.enumerated()), id: \.element.id) { index, board in
+                        if index > 0 { hairline }
+                        boardRow(board, index: index)
                     }
-                    .popover(isPresented: $creatingBoard, arrowEdge: .bottom) { newBoardForm }
-                    HeaderIcon(symbol: "minus", tint: nil, label: "Remove Pinboard") { confirmRemove = true }
-                        .disabled(selectedBoardID == nil || selectedBoardID == Board.favorites.id)
                 }
             }
-            .frame(width: SettingsChrome.listWidth, alignment: .topLeading)
-            .reportFrame("pinboard-list", space: "settings-canvas")
-            PinboardPreview(
-                store: store,
-                canPaste: { automaticInsertion && axTrusted },
-                boardID: selectedBoardID,
-                frameStore: frameStore
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(minHeight: 45, maxHeight: min(205, CGFloat(max(store.history.boards.count, 1)) * 45))
+            if let board = store.history.boards.first(where: { $0.id == selectedBoardID }) {
+                boardToolbar(board)
+                Divider()
+                boardContents(board)
+            }
         }
+        .frame(maxWidth: 600, maxHeight: .infinity, alignment: .topLeading)
+        .reportFrame("pinboard-list", space: "settings-canvas")
         .padding(SettingsChrome.pagePadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .sheet(item: $addingClips) { board in AddClipsView(store: store, board: board) }
+        .onChange(of: store.history.boards) { _, boards in
+            if !boards.contains(where: { $0.id == selectedBoardID }) { selectedBoardID = boards.first?.id }
+        }
         .alert("Remove this pinboard?", isPresented: $confirmRemove) {
             Button("Cancel", role: .cancel) {}
-            Button("Remove pinboard", role: .destructive) {
+            Button("Remove Pinboard", role: .destructive) {
                 if let id = selectedBoardID { store.removeBoard(id) }
                 selectedBoardID = store.history.boards.first?.id
             }
+        } message: {
+            Text("The clips stay in history. Unpinned clips follow your history limits.")
         }
     }
 
-    private var newBoardForm: some View {
+    private func boardRow(_ board: Board, index: Int) -> some View {
+        Button { selectedBoardID = board.id } label: {
+            HStack(spacing: 10) {
+                Image(systemName: board.id == Board.favorites.id ? "star" : "pin")
+                    .frame(width: 20)
+                Text(board.name).lineLimit(1)
+                Spacer()
+                Text("\(store.history.clips.filter { $0.boards.contains(board.id) }.count)")
+                    .monospacedDigit().foregroundStyle(GlassInk.readable)
+                if index < 8 {
+                    Text("⌘\(index + 2)").font(.callout).foregroundStyle(GlassInk.readable)
+                        .frame(width: 36)
+                }
+            }
+            .padding(.horizontal, 14).frame(height: 44)
+            .background { if selectedBoardID == board.id { Color.accentColor.opacity(0.13) } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selectedBoardID == board.id ? .isSelected : [])
+    }
+
+    private func boardToolbar(_ board: Board) -> some View {
+        let index = store.history.boards.firstIndex { $0.id == board.id } ?? 0
+        return HStack(spacing: 6) {
+            HeaderIcon(symbol: "pencil", tint: nil, label: "Rename Pinboard") {
+                boardName = board.name
+                renamingBoard = board
+                creatingBoard = true
+            }.disabled(index == 0)
+            HeaderIcon(symbol: "chevron.up", tint: nil, label: "Move Pinboard Up") {
+                store.moveBoard(board, by: -1)
+            }.disabled(index < 2)
+            HeaderIcon(symbol: "chevron.down", tint: nil, label: "Move Pinboard Down") {
+                store.moveBoard(board, by: 1)
+            }.disabled(index == 0 || index == store.history.boards.count - 1)
+            HeaderIcon(symbol: "trash", tint: nil, label: "Remove Pinboard") {
+                confirmRemove = true
+            }.disabled(index == 0)
+            Spacer()
+            Button("Add Clips…") { addingClips = board }
+                .disabled(store.history.clips.allSatisfy { $0.boards.contains(board.id) })
+            Button("Open Board") { openBoard(board.id) }
+        }
+    }
+
+    private func boardContents(_ board: Board) -> some View {
+        let clips = store.history.clips.filter { $0.boards.contains(board.id) }
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Pinned in \(board.name)").font(.headline).lineLimit(1)
+            if clips.isEmpty {
+                Text("Add clips from History or drag them onto this pinboard in the shelf.")
+                    .foregroundStyle(GlassInk.readable).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(clips) { clip in
+                            HStack(spacing: 10) {
+                                ClipThumb(clip: clip, onAccent: false)
+                                Text(clip.listTitle).lineLimit(1)
+                                Spacer()
+                                Text(clip.source).font(.caption).foregroundStyle(GlassInk.readable).lineLimit(1)
+                                Button("Remove") { store.toggle(clip, on: board) }
+                                    .accessibilityLabel("Remove \(clip.listTitle) from \(board.name)")
+                            }
+                            .padding(.horizontal, 6).frame(height: 40)
+                        }
+                    }
+                }
+            }
+        }
+        .reportFrame("board-contents", space: "settings-canvas")
+    }
+
+    private var boardForm: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("New Pinboard").font(.headline)
-            TextField("Board name", text: $boardName).onSubmit(createBoard)
+            Text(renamingBoard == nil ? "New Pinboard" : "Rename Pinboard").font(.headline)
+            TextField("Board name", text: $boardName).onSubmit(saveBoard)
             HStack {
                 Spacer()
                 Button("Cancel") { creatingBoard = false }
-                Button("Create", action: createBoard).disabled(!store.canCreateBoard(named: boardName)).keyboardShortcut(.defaultAction)
+                Button(renamingBoard == nil ? "Create" : "Save", action: saveBoard)
+                    .disabled(!validBoardName).keyboardShortcut(.defaultAction)
             }
         }
         .padding(16)
         .frame(width: 254)
     }
 
+    private var validBoardName: Bool {
+        let name = boardName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !name.isEmpty && !store.history.boards.contains {
+            $0.id != renamingBoard?.id && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+        }
+    }
+
     private var autoPaste: Binding<Bool> {
         Binding(
-            get: { automaticInsertion && axTrusted },
+            get: { automaticInsertion },
             set: { enabled in
                 automaticInsertion = enabled
                 UserDefaults.standard.set(enabled, forKey: "automaticInsertion")
@@ -376,9 +646,14 @@ struct FoldSettingsView: View {
         )
     }
 
-    private func createBoard() {
-        guard store.createBoard(named: boardName) else { return }
-        selectedBoardID = store.boardID
+    private func saveBoard() {
+        guard validBoardName else { return }
+        if let renamingBoard {
+            store.renameBoard(renamingBoard, to: boardName)
+        } else {
+            guard store.createBoard(named: boardName) else { return }
+            selectedBoardID = store.boardID
+        }
         creatingBoard = false
     }
 
@@ -407,86 +682,5 @@ struct FoldSettingsView: View {
 
     private var hairline: some View {
         Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1).padding(.leading, 44)
-    }
-}
-
-private struct PinboardPreview: View {
-    @ObservedObject var store: ShelfStore
-    var canPaste: () -> Bool
-    var boardID: UUID?
-    var frameStore: FrameStore?
-
-    var body: some View {
-        GeometryReader { geo in
-            let fit = min(
-                max(geo.size.width, 1) / SettingsChrome.cardWidth,
-                max(geo.size.height, 1) / SettingsChrome.cardHeight
-            )
-            let scale = min(1, max(SettingsChrome.previewScaleFloor, fit))
-            let margin = SettingsChrome.cardMargin * scale
-            let panel = CGSize(width: Metrics.panelWidth * scale, height: Metrics.panelHeight * scale)
-            let card = CGSize(width: panel.width + margin * 2, height: panel.height + margin * 2)
-            let radius = (PanelSurface.cornerRadius + SettingsChrome.cardMargin) * scale
-            ZStack(alignment: .topLeading) {
-                PreviewWallpaper(radius: radius)
-                    .frame(width: card.width, height: card.height)
-                    .reportFrame("pinboard-card", space: "settings-canvas")
-                HistorySplitView(
-                    store: store,
-                    canPaste: canPaste,
-                    interactive: false,
-                    usesBoardOverride: true,
-                    boardOverride: boardID,
-                    frameStore: frameStore
-                )
-                .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
-                .scaleEffect(scale, anchor: .topLeading)
-                .frame(width: panel.width, height: panel.height, alignment: .topLeading)
-                .allowsHitTesting(false)
-                .focusable(false)
-                .accessibilityLabel("Panel preview")
-                .reportFrame("pinboard-preview", space: "settings-canvas")
-                .padding(margin)
-            }
-            .frame(width: card.width, height: card.height, alignment: .topLeading)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-    }
-}
-
-private struct PreviewWallpaper: View {
-    var radius: CGFloat
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(LinearGradient(
-                    stops: [
-                        .init(color: Self.color(0.99, 0.70, 0.14), location: 0),
-                        .init(color: Self.color(0.92, 0.20, 0.16), location: 0.55),
-                        .init(color: Self.color(0.84, 0.22, 0.48), location: 1)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ))
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(LinearGradient(
-                    colors: [Self.color(0.98, 0.36, 0.18), Self.color(0.98, 0.36, 0.18).opacity(0)],
-                    startPoint: .top,
-                    endPoint: .center
-                ))
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(EllipticalGradient(
-                    colors: [Self.color(1.0, 0.58, 0.10), Self.color(1.0, 0.58, 0.10).opacity(0)],
-                    center: .bottomLeading,
-                    startRadiusFraction: 0,
-                    endRadiusFraction: 0.8
-                ))
-        }
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-    }
-
-    private static func color(_ red: Double, _ green: Double, _ blue: Double) -> Color {
-        Color(.sRGB, red: red, green: green, blue: blue, opacity: 1)
     }
 }

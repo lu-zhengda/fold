@@ -7,6 +7,12 @@ struct ClipCard: View {
     var query = ""
     var canPaste = false
     var drawsFill = true
+    var destination: String?
+    var privatePayload: Payload?
+    var verifying = false
+    var reveal: () -> Void = {}
+    var removeFromBoard: (() -> Void)?
+    var inFavorites = false
     let load: () -> Payload?
     let paste: () -> Void
     let copy: () -> Void
@@ -39,8 +45,13 @@ struct ClipCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 CardIcon(symbol: favoriteOn ? "star.fill" : "star", tint: favoriteOn ? StatusInk.favorite(scheme) : nil, label: favoriteOn ? "Remove from Favorites" : "Add to Favorites", action: favorite)
-                CardIcon(symbol: "trash", tint: nil, label: "Delete", action: delete)
-                PasteButton(title: canPaste ? "Paste" : "Copy", action: canPaste ? paste : copy)
+                if let removeFromBoard, !inFavorites {
+                    CardIcon(symbol: "pin.slash", tint: nil, label: "Remove from Board", action: removeFromBoard)
+                } else if removeFromBoard == nil {
+                    CardIcon(symbol: "trash", tint: nil, label: "Delete Everywhere", action: delete)
+                }
+                PasteButton(title: Clip.insertionTitle(canPaste: canPaste, destination: destination), action: canPaste ? paste : copy)
+                    .layoutPriority(1)
                     .reportFrame("paste")
             }
             .padding(.horizontal, 14)
@@ -53,7 +64,9 @@ struct ClipCard: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let image {
+        if clip.isPrivate {
+            PrivateClipView(clip: clip, payload: privatePayload, verifying: verifying, reveal: reveal)
+        } else if let image {
             Image(nsImage: image)
                 .resizable()
                 .scaledToFit()
@@ -110,23 +123,11 @@ struct ClipCard: View {
     }
 
     private func highlighted(_ raw: String) -> AttributedString {
-        let shown = ShelfLabel.display(raw)
-        var attributed = AttributedString(shown)
-        let needle = ShelfLabel.display(query.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard !needle.isEmpty else { return attributed }
-        var start = shown.startIndex
-        while start < shown.endIndex, let found = shown.range(of: needle, options: [.caseInsensitive], range: start..<shown.endIndex) {
-            if let lower = AttributedString.Index(found.lowerBound, within: attributed),
-               let upper = AttributedString.Index(found.upperBound, within: attributed) {
-                attributed[lower..<upper].backgroundColor = SolidAccent.fill.opacity(0.28)
-            }
-            start = found.upperBound
-        }
-        return attributed
+        ClipQuery(query).highlighted(raw, onAccent: false)
     }
 
     private func loadBody() async {
-        guard let payload = load(), let first = payload.items.first else { return }
+        guard !clip.isPrivate, let payload = load(), let first = payload.items.first else { return }
         switch clip.kind {
         case .image:
             let data = first["public.png"] ?? first["public.jpeg"] ?? first["public.tiff"] ?? clip.thumbnail
@@ -140,24 +141,27 @@ struct ClipCard: View {
             let thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
             if !Task.isCancelled { image = thumbnail?.nsImage }
         default:
-            if let data = first[NSPasteboard.PasteboardType.string.rawValue], let decoded = String(data: data, encoding: .utf8) {
-                text = decoded
-            }
+            text = Clipboard.plainText(payload) ?? clip.preview
         }
     }
 }
 
 enum AppIcon {
+    @MainActor private static let images = NSCache<NSString, NSImage>()
+
     @MainActor static func image(for bundleID: String?) -> NSImage? {
         guard let bundleID, !bundleID.isEmpty else { return nil }
+        if let image = images.object(forKey: bundleID as NSString) { return image }
+        let icon: NSImage
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
            Bundle(url: url)?.bundleIdentifier == bundleID {
-            return rasterized(NSWorkspace.shared.icon(forFile: url.path))
-        }
-        if let icon = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.icon {
-            return rasterized(icon)
-        }
-        return nil
+            icon = NSWorkspace.shared.icon(forFile: url.path)
+        } else if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.icon {
+            icon = running
+        } else { return nil }
+        let image = rasterized(icon)
+        images.setObject(image, forKey: bundleID as NSString)
+        return image
     }
 
     @MainActor private static func rasterized(_ icon: NSImage) -> NSImage {
@@ -172,6 +176,7 @@ enum AppIcon {
 
 struct SourceIcon: View {
     var bundleID: String?
+    var size: CGFloat = 22
 
     var body: some View {
         if let image = AppIcon.image(for: bundleID) {
@@ -179,7 +184,8 @@ struct SourceIcon: View {
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
-                .frame(width: 22, height: 22)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
         }
     }
 }
@@ -210,15 +216,17 @@ struct PasteButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Image(systemName: "return").font(.system(size: 11, weight: .semibold))
             }
             .foregroundStyle(Color.white)
             .padding(.horizontal, 14)
+            .frame(maxWidth: 202)
             .frame(height: 28)
             .background(Capsule().fill(SolidAccent.fill))
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel(title)
     }
 }
@@ -226,15 +234,23 @@ struct PasteButton: View {
 struct ClipThumb: View {
     var clip: Clip
     var onAccent: Bool
+    @Environment(\.colorScheme) private var scheme
+    private var ink: Color { onAccent || scheme == .dark ? .white : .black.opacity(0.82) }
 
     var body: some View {
         artwork
-            .frame(width: 28, height: 28)
+            .frame(width: 34, height: 34)
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
     @ViewBuilder private var artwork: some View {
-        if clip.kind == .color {
+        if clip.isPrivate {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(ink)
+                .frame(width: 34, height: 34)
+                .background((onAccent ? Color.white : Color.primary).opacity(onAccent ? 0.18 : 0.07))
+        } else if clip.kind == .color {
             RoundedRectangle(cornerRadius: 7, style: .continuous).fill(clip.swatch)
         } else if let thumbnail = clip.thumbnail, let image = NSImage(data: thumbnail) {
             Image(nsImage: image).resizable().scaledToFill()
@@ -242,9 +258,9 @@ struct ClipThumb: View {
             Image(nsImage: NSWorkspace.shared.icon(for: UTType.data)).resizable()
         } else {
             Image(systemName: clip.kind.symbol)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(onAccent ? Color.white : Color.primary)
-                .frame(width: 28, height: 28)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(ink)
+                .frame(width: 34, height: 34)
                 .background {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill((onAccent ? Color.white : Color.primary).opacity(onAccent ? 0.18 : 0.07))
@@ -258,6 +274,8 @@ struct ClipRowView: View {
     var selected: Bool
     var hovered: Bool
     var pressed: Bool
+    var search = ClipQuery("")
+    var repeated = false
     @Environment(\.colorScheme) private var scheme
 
     private var ink: Color { selected ? Color.white : Color.primary }
@@ -266,11 +284,21 @@ struct ClipRowView: View {
     var body: some View {
         HStack(spacing: 0) {
             ClipThumb(clip: clip, onAccent: selected)
-            WordFitText(text: clip.listTitle)
-                .foregroundStyle(ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 10)
-                .reportFrame("title.\(clip.id.uuidString)")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(search.highlighted(clip.listTitle, onAccent: selected))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(ink)
+                    .reportFrame("title.\(clip.id.uuidString)")
+                HStack(spacing: 4) {
+                    SourceIcon(bundleID: clip.sourceBundleID, size: 13)
+                    Text(search.highlighted(clip.rowDescription(for: search, repeated: repeated), onAccent: selected))
+                        .font(.system(size: 11))
+                        .foregroundStyle(quiet)
+                }
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 10)
             Spacer(minLength: Metrics.labelGap)
             if clip.boards.contains(Board.favorites.id) {
                 Image(systemName: "star.fill")
@@ -302,7 +330,7 @@ struct ClipRowView: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(clip.listTitle), \(clip.kind.title), from \(clip.source), \(clip.ageText)")
+        .accessibilityLabel("\(clip.listTitle), \(clip.isPrivate ? "Private" : clip.kind.title), from \(clip.source), \(clip.ageText)")
         .accessibilityIdentifier("row.\(clip.id.uuidString)")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }

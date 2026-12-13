@@ -28,7 +28,8 @@ enum FileClips {
                                      includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
-    static func restore(_ payload: inout Payload, to board: NSPasteboard,
+    static func restore(_ payload: inout Payload, to board: NSPasteboard, concealed: Bool = false,
+                        canPublish: () -> Bool = { true },
                         authorize: (URL) -> URL?) throws {
         let staging = NSPasteboard.withUniqueName()
         defer { staging.releaseGlobally() }
@@ -67,7 +68,8 @@ enum FileClips {
             urls.append(url)
         }
 
-        guard !urls.isEmpty, publish(urls, to: board) else {
+        guard canPublish() else { throw CocoaError(.userCancelled) }
+        guard !urls.isEmpty, publish(urls, to: board, concealed: concealed) else {
             throw RestoreError("macOS couldn’t put the selected files on the clipboard.")
         }
     }
@@ -93,9 +95,16 @@ enum FileClips {
     }
 
     /// Publishes file URLs and verifies each item round-trips through the pasteboard server.
-    private static func publish(_ urls: [URL], to board: NSPasteboard) -> Bool {
+    private static func publish(_ urls: [URL], to board: NSPasteboard, concealed: Bool) -> Bool {
         board.clearContents()
-        guard board.writeObjects(urls.map { $0 as NSURL }),
+        let objects: [NSPasteboardWriting] = urls.map { url in
+            guard concealed else { return url as NSURL }
+            let item = NSPasteboardItem()
+            item.setData(url.dataRepresentation, forType: .fileURL)
+            item.setData(Data(), forType: Clipboard.concealedType)
+            return item
+        }
+        guard board.writeObjects(objects),
               board.types?.contains(.fileURL) == true,
               let items = board.pasteboardItems, items.count == urls.count else { return false }
         return zip(items, urls).allSatisfy { item, expected in

@@ -16,6 +16,9 @@ enum ShelfShortcut: Equatable {
     case preview
     case move(Int)
     case paste
+    case plainText
+    case actions
+    case undo
     case insert(String)
 }
 
@@ -49,6 +52,10 @@ enum ShelfShortcuts {
                 return .copy
             case "f":
                 return .focusSearch
+            case "k":
+                return keypress.previewOpen ? nil : .actions
+            case "z":
+                return keypress.editing || keypress.previewOpen ? nil : .undo
             case "1", "2", "3", "4", "5", "6", "7", "8", "9":
                 if keypress.editing { return nil }
                 if let key, let number = Int(key) { return .board(number) }
@@ -57,6 +64,8 @@ enum ShelfShortcuts {
                 break
             }
         }
+        if flags.subtracting(.capsLock) == .option, !keypress.previewOpen,
+           [kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(keypress.keyCode)) { return .plainText }
         guard flags.subtracting(.shift).subtracting(.capsLock).isEmpty else { return nil }
         if keypress.previewOpen {
             if keypress.keyCode == UInt16(kVK_Space) || keypress.keyCode == UInt16(kVK_Escape) { return .preview }
@@ -93,9 +102,9 @@ enum ShelfShortcuts {
 
     static func repeats(_ shortcut: ShelfShortcut) -> Bool {
         switch shortcut {
-        case .move, .paste, .insert, .clearSearch, .hide, .resignFocus, .preview:
+        case .move, .insert, .clearSearch, .hide, .resignFocus:
             return true
-        case .quit, .newPinboard, .settings, .favorite, .copy, .focusSearch, .board, .delete:
+        case .quit, .newPinboard, .settings, .favorite, .copy, .focusSearch, .board, .delete, .paste, .plainText, .preview, .actions, .undo:
             return false
         }
     }

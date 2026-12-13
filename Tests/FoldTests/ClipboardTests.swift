@@ -141,15 +141,41 @@ final class ClipboardTests: XCTestCase {
         }
     }
 
-    func testConcealedContentAndOversizeItemsAreSkipped() {
+    func testConcealedCopiesCarryProtectionByDefaultAndStillRespectSizeAndPreferences() {
         withPasteboard { board in
             let secret = NSPasteboardItem()
             secret.setString("private", forType: .string)
             secret.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
             board.writeObjects([secret])
-            XCTAssertNil(Clipboard.read(board))
+            XCTAssertEqual(Clipboard.read(board)?.concealed, true)
+            XCTAssertNil(Clipboard.read(board, includePrivate: false))
             XCTAssertTrue(Clipboard.write(Payload(items: [["public.png": Data(count: Clipboard.byteLimit + 1)]]), to: board))
             XCTAssertNil(Clipboard.read(board))
+        }
+    }
+
+    func testConfidentialMarkersWinOverTemporaryHintsAndCanBeSeparateItems() throws {
+        try withPasteboard { board in
+            for marker in [Clipboard.concealedType, .init("com.agilebits.onepassword")] {
+                board.clearContents()
+                let value = NSPasteboardItem()
+                value.setString("Example login code 123456", forType: .string)
+                value.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
+                XCTAssertTrue(board.writeObjects([value]))
+                XCTAssertNil(Clipboard.read(board))
+                let hint = NSPasteboardItem()
+                hint.setData(Data(), forType: marker)
+                board.clearContents()
+                let copy = NSPasteboardItem()
+                copy.setString("Example login code 123456", forType: .string)
+                copy.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
+                XCTAssertTrue(board.writeObjects([copy, hint]))
+                let saved = try XCTUnwrap(Clipboard.read(board))
+                XCTAssertEqual(saved.items.count, 1)
+                XCTAssertEqual(saved.concealed, true)
+                XCTAssertEqual(PrivateKind.classify(saved), .verificationCode)
+                XCTAssertNil(Clipboard.read(board, includePrivate: false))
+            }
         }
     }
 
@@ -171,7 +197,8 @@ final class ClipboardTests: XCTestCase {
         XCTAssertEqual(library.history.clips.count, 3)
         XCTAssertEqual(library.history.clips.map(\.preview), [plain, lines, link])
         let index = try Data(contentsOf: folder.appendingPathComponent("History.plist"))
-        let stored = try PropertyListDecoder().decode(SmokeHistoryFile.self, from: index)
+        XCTAssertTrue(HistoryCipher.isSealed(index))
+        let stored = try Library.testCipher.open(SmokeHistoryFile.self, data: index, name: "History.plist")
         XCTAssertEqual(stored.clips.map(\.preview), [plain, lines, link])
     }
 
@@ -201,7 +228,7 @@ final class ClipboardTests: XCTestCase {
         try reopened.update { $0.clips[0].rename(to: "  ") }
         let reset = try XCTUnwrap(try Library(folder: folder).history.clips.first)
         XCTAssertNil(reset.customName)
-        XCTAssertEqual(reset.listTitle, "example.com")
+        XCTAssertEqual(reset.listTitle, "fold · example.com")
         XCTAssertFalse(reset.matches("invite"))
         try reopened.update { $0.clips.removeAll() }
         XCTAssertTrue(try Library(folder: folder).history.clips.isEmpty)

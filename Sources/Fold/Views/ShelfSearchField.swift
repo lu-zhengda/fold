@@ -23,6 +23,7 @@ struct ShelfSearchField: NSViewRepresentable {
     @Binding var query: String
     let focusRequest: Int
     var allowsKeyFocus = true
+    var compact = false
     let submit: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -74,7 +75,7 @@ struct ShelfSearchField: NSViewRepresentable {
         let ink = GlassInk.nsColor(matching: field.effectiveAppearance)
         field.textColor = ink
         field.placeholderAttributedString = NSAttributedString(
-            string: "Search",
+            string: compact ? "Search clips, app:Safari, type:image" : "Search clips  ⌘F",
             attributes: [.foregroundColor: ink, .font: NSFont.systemFont(ofSize: 13)]
         )
     }

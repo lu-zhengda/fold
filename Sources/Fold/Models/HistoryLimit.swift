@@ -49,3 +49,18 @@ enum HistoryLimit: String, CaseIterable, Identifiable, Equatable {
         }
     }
 }
+
+/// Copies made or pinned while the confirmation is open must survive.
+struct ClearScope: Identifiable {
+    let id = UUID()
+    private let dates: [UUID: Date]
+    var count: Int { dates.count }
+
+    init(_ history: History) {
+        dates = history.clips.reduce(into: [:]) { result, clip in
+            if clip.boards.isEmpty { result[clip.id] = clip.date }
+        }
+    }
+
+    func includes(_ clip: Clip) -> Bool { clip.boards.isEmpty && dates[clip.id] == clip.date }
+}

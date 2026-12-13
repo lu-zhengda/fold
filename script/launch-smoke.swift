@@ -1,11 +1,16 @@
 /// Smoke-test helper: launches Fold in a disposable GUI session and optionally checks clipboard history.
 import AppKit
+import CryptoKit
 import Darwin
 
 private var shouldStop: sig_atomic_t = 0
 private var signalSources: [DispatchSourceSignal] = []
 private var launched: NSRunningApplication?
 private var libraryDirectory: URL?
+private let smokeKey = SymmetricKey(size: .bits256)
+private let isolated = ProcessInfo.processInfo.environment["FOLD_SMOKE_ISOLATED"] == "1"
+private let boardName = "FoldSmoke-" + UUID().uuidString
+private let pasteboard = isolated ? NSPasteboard(name: NSPasteboard.Name(boardName)) : NSPasteboard.general
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data(("FAIL " + message + "\n").utf8))
@@ -78,6 +83,7 @@ func shutdown() {
         try? FileManager.default.removeItem(at: directory)
         libraryDirectory = nil
     }
+    if isolated { pasteboard.releaseGlobally() }
 }
 
 func formatPreviews(_ items: [String]) -> String {
@@ -115,6 +121,9 @@ func runCheckerSelfTest() {
 
 struct StoredClip: Decodable {
     let preview: String
+    let privateKind: String?
+    let id: UUID
+    let payloadID: UUID?
 }
 
 struct StoredHistory: Decodable {
@@ -127,11 +136,17 @@ enum HistoryRead {
     case previews([String])
 }
 
+func opened(_ file: URL) -> Data? {
+    let header = Data("Fold.v1\n".utf8)
+    guard let data = try? Data(contentsOf: file), data.starts(with: header),
+          let box = try? AES.GCM.SealedBox(combined: data.dropFirst(header.count)) else { return nil }
+    return try? AES.GCM.open(box, using: smokeKey, authenticating: header + Data(file.lastPathComponent.utf8))
+}
+
 func readHistory(_ library: URL) -> HistoryRead {
     let index = library.appendingPathComponent("History.plist")
     guard FileManager.default.fileExists(atPath: index.path) else { return .missing }
-    guard let data = try? Data(contentsOf: index),
-          let history = try? PropertyListDecoder().decode(StoredHistory.self, from: data) else { return .unreadable }
+    guard let plain = opened(index), let history = try? PropertyListDecoder().decode(StoredHistory.self, from: plain) else { return .unreadable }
     return .previews(history.clips.map(\.preview))
 }
 
@@ -169,12 +184,11 @@ func requireHistory(library: URL, expected: [String], context: String) {
     if unreadable {
         fail(context + ": clipboard history file was unreadable." + status)
     }
-    let mismatch = historyMismatch(actual: actual, expected: expected) ?? "clipboard history mismatch"
-    fail(context + ": " + mismatch + "." + status)
+    fail(context + ": clipboard history mismatch (\(actual.count) rows)." + status)
 }
 
 func copyToPasteboard(_ text: String) {
-    let board = NSPasteboard.general
+    let board = pasteboard
     board.clearContents()
     guard board.setString(text, forType: .string) else {
         fail("could not write the system pasteboard")
@@ -193,6 +207,22 @@ func checkClipboardHistory(library: URL) {
     requireHistory(library: library, expected: [lines, link, plain], context: "after the multi-line copy")
     copyToPasteboard(plain)
     requireHistory(library: library, expected: [plain, lines, link], context: "after copying the first item again")
+    let sample = "fold-smoke-confidential"
+    let item = NSPasteboardItem()
+    item.setString(sample, forType: .string)
+    item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+    pasteboard.clearContents()
+    guard pasteboard.writeObjects([item]) else { fail("could not copy a marked sample") }
+    requireHistory(library: library, expected: ["Password", plain, lines, link], context: "after a marked copy")
+    guard let data = opened(library.appendingPathComponent("History.plist")),
+          let clip = try? PropertyListDecoder().decode(StoredHistory.self, from: data).clips.first,
+          clip.privateKind == "password", data.range(of: Data(sample.utf8)) == nil else {
+        fail("private clip was not masked in the encrypted index")
+    }
+    let file = library.appendingPathComponent((clip.payloadID ?? clip.id).uuidString + ".clip")
+    guard let payload = opened(file), payload.range(of: Data(sample.utf8)) != nil else {
+        fail("private clip was not saved as an encrypted payload")
+    }
 }
 
 if args == ["--self-test"] {
@@ -233,6 +263,11 @@ let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
 if checkHistory {
     if let libraryArg {
         let directory = URL(fileURLWithPath: libraryArg, isDirectory: true)
+        let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        guard directory.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(temporary + "/"),
+              !FileManager.default.fileExists(atPath: directory.path) else {
+            fail("use a new directory inside the temporary workspace for launch checks")
+        }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
@@ -245,10 +280,16 @@ if checkHistory {
 }
 
 let launchArguments = libraryDirectory.map { ["--library-folder", $0.path] } ?? []
+var launchEnvironment: [String: String] = [:]
+if checkHistory {
+    launchEnvironment["FOLD_SMOKE_KEY"] = smokeKey.withUnsafeBytes { Data($0).base64EncodedString() }
+    if isolated { launchEnvironment["FOLD_SMOKE_BOARD"] = boardName }
+}
 
 if executable {
     let child = Process()
     child.executableURL = url.appendingPathComponent("Contents/MacOS/Fold")
+    child.environment = ProcessInfo.processInfo.environment.merging(launchEnvironment) { _, value in value }
     if !launchArguments.isEmpty { child.arguments = launchArguments }
     do {
         try child.run()
@@ -269,6 +310,7 @@ if executable {
 } else {
     installSignals()
     let config = NSWorkspace.OpenConfiguration()
+    config.environment = launchEnvironment
     config.createsNewApplicationInstance = true
     config.activates = false
     if !launchArguments.isEmpty { config.arguments = launchArguments }
@@ -303,6 +345,7 @@ guard passed, wait(seconds: 5, until: { app.isTerminated }) else {
     fail("Fold did not complete a menu bar app launch and shutdown")
 }
 forgetPID()
+if isolated { pasteboard.releaseGlobally() }
 if let directory = libraryDirectory {
     try? FileManager.default.removeItem(at: directory)
     libraryDirectory = nil
@@ -310,4 +353,5 @@ if let directory = libraryDirectory {
 print("PASS launched and quit " + path)
 if checkHistory {
     print("PASS clipboard history captured 3 items newest-first and ignored a duplicate copy")
+    print("PASS private clip masked in the index and retained in an encrypted payload")
 }

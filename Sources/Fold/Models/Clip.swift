@@ -27,20 +27,53 @@ struct Clip: Identifiable, Codable, Equatable {
     var source: String
     var sourceBundleID: String?
     let kind: ClipKind
-    let preview: String
-    let detail: String
-    let thumbnail: Data?
+    var preview: String
+    var detail: String
+    var thumbnail: Data?
     let size: Int
     var boards: Set<UUID> = []
     var customName: String?
+    var privateKind: PrivateKind?
+    var recognizedText: String?
+
+    var isPrivate: Bool { privateKind != nil }
+
+    /// Keep the newest payload, and never weaken protection by merging equivalent copies.
+    mutating func mergeMetadata(from older: Clip) {
+        boards.formUnion(older.boards)
+        if let category = privateKind ?? older.privateKind {
+            var previous = older
+            previous.protect(as: category)
+            protect(as: category)
+            if customName == nil { customName = previous.customName }
+        } else if customName == nil {
+            customName = older.customName
+        }
+    }
+
+    mutating func protect(as category: PrivateKind) {
+        if let customName {
+            let name = customName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let firstLine = preview.drop(while: \.isNewline).prefix(160).prefix(while: { !$0.isNewline })
+            if name == firstLine || name == preview || !Self.safePrivateName(name) { self.customName = nil }
+        }
+        privateKind = category
+        preview = category.title
+        detail = "Private"
+        thumbnail = nil
+        recognizedText = nil
+    }
 
     mutating func rename(to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isPrivate || Self.safePrivateName(trimmed) else { return }
         customName = trimmed.isEmpty ? nil : trimmed
     }
 
+    static func safePrivateName(_ name: String) -> Bool { PrivateKind.classify(name) == nil }
+
     func matches(_ query: String) -> Bool {
-        query.isEmpty || [customName ?? "", preview, source, detail, kind.rawValue].contains { $0.localizedCaseInsensitiveContains(query) }
+        ClipQuery(query).matches(self)
     }
 }
 
@@ -62,6 +95,7 @@ struct History: Codable, Equatable {
 struct Payload: Codable {
     var items: [[String: Data]]
     var fileBookmarks: [Int: Data]?
+    var concealed: Bool?
 
     mutating func saveBookmark(_ bookmark: Data, at index: Int) {
         if fileBookmarks == nil { fileBookmarks = [:] }

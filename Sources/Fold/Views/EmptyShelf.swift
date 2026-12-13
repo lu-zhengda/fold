@@ -1,34 +1,32 @@
 import SwiftUI
 
 struct EmptyShelf: View {
-    let searching: Bool
-    let board: Bool
-    let paused: Bool
+    let symbol: String
+    let title: String
+    let detail: String
+    var button: String?
+    var action: () -> Void
 
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 40, weight: .light))
+                .font(.system(size: 34, weight: .light))
                 .foregroundStyle(GlassInk.readable)
+                .accessibilityHidden(true)
             Text(title)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Color.primary)
                 .reportFrame("empty-title")
+            Text(detail)
+                .font(.system(size: 13))
+                .foregroundStyle(GlassInk.readable)
+                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(2)
+            if let button { Button(button, action: action).padding(.top, 2) }
         }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var symbol: String {
-        if searching { return "magnifyingglass" }
-        if board { return "pin" }
-        if paused { return "pause.circle" }
-        return "clipboard"
-    }
-
-    private var title: String {
-        if searching { return "No Matches" }
-        if board { return "Empty" }
-        if paused { return "Paused" }
-        return "No Clips"
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 360)
+        .padding(16)
+        .accessibilityElement(children: .contain)
     }
 }

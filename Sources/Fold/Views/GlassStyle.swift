@@ -9,6 +9,8 @@ enum Metrics {
     static let labelGap: CGFloat = 8
     static let headerHeight: CGFloat = 54
     static let rowHeight: CGFloat = 40
+    static let compactWidth: CGFloat = 540
+    static let compactHeight: CGFloat = 440
     static let listWidth: CGFloat = 330
     static let chipSpacing: CGFloat = 6
 }
@@ -116,6 +118,7 @@ struct ClearInk: ShapeStyle {
 }
 
 struct ClearLabeledButton: View {
+    var count: Int?
     var action: () -> Void
     var interactive = true
     @State private var hovered = false
@@ -130,7 +133,7 @@ struct ClearLabeledButton: View {
                 Image(systemName: "trash")
                     .font(.system(size: 12, weight: .medium))
                     .reportFrame("clear.icon")
-                Text(ShelfLabel.display("Clear"))
+                Text(count.map { "Clear \($0) unpinned \($0 == 1 ? "clip" : "clips")" } ?? "Clear")
                     .font(.system(size: 13, weight: .regular))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -147,7 +150,7 @@ struct ClearLabeledButton: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Clear")
+        .accessibilityLabel(count.map { "Clear \($0) unpinned clips" } ?? "Clear")
         .onContinuousHover { phase in
             switch phase {
             case .active:

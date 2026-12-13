@@ -22,6 +22,50 @@ final class ShelfBehaviorTests: XCTestCase {
     }
 
     @MainActor
+    func testClipActionsAndPlainTextWorkFromSearchButPreserveTextUndo() {
+        XCTAssertEqual(shortcut("k", flags: .command), .actions)
+        XCTAssertEqual(shortcut("k", flags: .command, state: .editing), .actions)
+        XCTAssertEqual(shortcut("z", flags: .command), .undo)
+        XCTAssertNil(shortcut("z", flags: .command, state: .editing))
+        XCTAssertEqual(shortcut("\r", code: kVK_Return, flags: .option), .plainText)
+        XCTAssertEqual(shortcut("\r", code: kVK_ANSI_KeypadEnter, flags: .option, state: .editing), .plainText)
+        XCTAssertNil(shortcut("\r", code: kVK_Return, flags: .option, state: .preview))
+        XCTAssertNil(shortcut("\r", code: kVK_Return, flags: [.option, .command]))
+        XCTAssertFalse(ShelfShortcuts.repeats(.plainText))
+        XCTAssertFalse(ShelfShortcuts.repeats(.actions))
+        XCTAssertFalse(ShelfShortcuts.repeats(.undo))
+        XCTAssertEqual(Clip.insertionTitle(canPaste: true, destination: "Notes"), "Paste into Notes")
+        XCTAssertEqual(Clip.insertionTitle(canPaste: false, destination: "Notes"), "Copy")
+    }
+
+    @MainActor
+    func testGlobalShortcutsValidateModifiersAndPersistBothBindings() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        func event(_ flags: NSEvent.ModifierFlags, character: String = "v") throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                          timestamp: 0, windowNumber: 0, context: nil, characters: character,
+                                          charactersIgnoringModifiers: character, isARepeat: false, keyCode: UInt16(kVK_ANSI_V)))
+        }
+        XCTAssertNil(GlobalShortcut(event: try event([])))
+        XCTAssertNil(GlobalShortcut(event: try event(.command)))
+        XCTAssertNil(GlobalShortcut(event: try event(.shift)))
+        XCTAssertNil(GlobalShortcut(event: try event([.option, .shift], character: "\r")))
+        let standard = try XCTUnwrap(GlobalShortcut(event: event([.control, .option])))
+        let alternate = try XCTUnwrap(GlobalShortcut(event: event([.shift, .command])))
+        XCTAssertEqual(standard.label, "⌃⌥V")
+        XCTAssertEqual(alternate.label, "⇧⌘V")
+        XCTAssertTrue(standard.conflicts(with: .shelf))
+        XCTAssertFalse(alternate.conflicts(with: standard))
+        XCTAssertNil(fixture.store.preferences.previousShortcut)
+        fixture.store.preferences.shelfShortcut = alternate
+        fixture.store.preferences.previousShortcut = standard
+        let saved = ShelfPreferences.load(from: fixture.defaults)
+        XCTAssertEqual(saved.shelfShortcut, alternate)
+        XCTAssertEqual(saved.previousShortcut, .shelf)
+    }
+
+    @MainActor
     func testCommandQAndEscapeAndEditingGuards() {
         XCTAssertEqual(shortcut("q", flags: .command), .quit)
         XCTAssertEqual(shortcut("q", flags: .command, state: [.editing, .preview]), .quit)
@@ -184,20 +228,19 @@ final class ShelfBehaviorTests: XCTestCase {
         XCTAssertEqual(store.history.clips.map(\.id), [pinned.id])
     }
 
-    func testClearHasNoConfirmation() throws {
+    func testClearUsesSameScopedConfirmationInShelfAndSettings() throws {
         let views = try sourceText(in: "Views")
-        XCTAssertFalse(views.localizedCaseInsensitiveContains("Clear unpinned history?"))
-        XCTAssertFalse(views.contains("confirmClear"))
-        XCTAssertTrue(views.contains("store.clearUnpinned()"))
+        XCTAssertEqual(views.components(separatedBy: ".confirmHistoryRemoval(scope:").count - 1, 2)
+        XCTAssertFalse(views.contains("store.clearUnpinned()"))
+        XCTAssertTrue(views.contains("store.canClearFromShelf"))
         XCTAssertTrue(views.contains("ClearLabeledButton"))
         let settings = try sourceText(named: "Views/FoldSettings.swift")
         XCTAssertFalse(views.replacingOccurrences(of: settings, with: "").contains("scaleEffect"))
-        XCTAssertTrue(settings.contains(".scaleEffect(scale, anchor: .topLeading)"))
-        XCTAssertFalse(settings.contains(".alert(\"Clear"))
+        XCTAssertFalse(settings.contains("scaleEffect"))
         XCTAssertTrue(settings.contains("History limit"))
-        XCTAssertTrue(settings.contains("HistorySplitView("))
-        XCTAssertTrue(settings.contains("interactive: false"))
-        XCTAssertTrue(settings.contains("usesBoardOverride: true"))
+        XCTAssertFalse(settings.contains("HistorySplitView("))
+        XCTAssertTrue(settings.contains("Open Board"))
+        XCTAssertTrue(settings.contains("AddClipsView("))
     }
 
     func testLabelsDoNotBreakAtHyphensOrMidWord() {

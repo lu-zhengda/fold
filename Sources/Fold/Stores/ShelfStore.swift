@@ -1,22 +1,59 @@
 import SwiftUI
 import AppKit
 
+struct RevealedClip {
+    let storageID: UUID
+    let payload: Payload
+}
+
 @MainActor
 final class ShelfStore: ObservableObject {
-    @Published private(set) var history = History()
-    @Published var boardID: UUID?
-    @Published var query = ""
-    @Published var selection: UUID?
+    @Published private(set) var history = History() {
+        didSet {
+            if !history.clips.isEmpty && !hasCaptured && smokeLibrary == nil {
+                hasCaptured = true
+                defaults.set(true, forKey: "hasCaptured")
+            }
+            searchIndex.update(history.clips)
+            unpinnedCount = HistoryStats.unpinnedCount(history)
+            refreshResults()
+        }
+    }
+    @Published var boardID: UUID? { didSet { if oldValue != boardID { resetResults() } } }
+    @Published var query = "" { didSet { if oldValue != query { resetResults() } } }
+    @Published var selection: UUID? { didSet { if oldValue != selection { conceal() } } }
     @Published var notice: String?
     @Published var openCount = 0
     @Published var searchFocusRequest = 0
-    @Published var previewID: UUID?
+    @Published var previewID: UUID? { didSet { if oldValue != previewID { conceal() } } }
+    @Published var expanded = false { didSet { if oldValue != expanded { conceal() } } }
+    @Published var destinationName: String?
     @Published var captureDenied = false
     @Published var shortcutAvailable = true
-    @Published var paused = UserDefaults.standard.bool(forKey: "capturePaused") {
+    @Published var previousShortcutAvailable = true
+    @Published var recordingShortcut = false
+    @Published var actionMenuOpen = false
+    @Published private(set) var startupError: String?
+    @Published private(set) var revealed: RevealedClip?
+    @Published private(set) var authenticating = false
+    @Published private(set) var undoItem: DeletedClip?
+    @Published var preferences: ShelfPreferences {
         didSet {
-            lastChange = NSPasteboard.general.changeCount
-            UserDefaults.standard.set(paused, forKey: "capturePaused")
+            guard preferences != oldValue else { return }
+            preferences.save(to: defaults)
+            if preferences.sessionSeconds != oldValue.sessionSeconds { lockPrivateClips() }
+            if preferences.retentionDays != oldValue.retentionDays { pruneByAge() }
+            if preferences.recognizeText != oldValue.recognizeText { updateRecognition() }
+            if preferences.compact != oldValue.compact { previewID = nil; expanded = false; conceal() }
+        }
+    }
+    @Published private(set) var resumeDate: Date?
+    @Published var paused: Bool {
+        didSet {
+            lastChange = pasteboard.changeCount
+            currentClipID = nil
+            defaults.set(paused, forKey: "capturePaused")
+            if !paused { resumeDate = nil; defaults.removeObject(forKey: "resumeDate") }
         }
     }
     @Published var createBoardRequest = 0
@@ -28,33 +65,103 @@ final class ShelfStore: ObservableObject {
         }
     }
     private var loadingHistoryLimit = false
+    private(set) var hasCaptured: Bool
     private var library: Library?
     /// Set only for `--library-folder`. Lets the smoke check capture even if
     /// the developer has paused capture, without writing that preference.
     private var smokeLibrary: URL?
-    private var lastChange = NSPasteboard.general.changeCount
+    private let pasteboard: NSPasteboard
+    private let defaults: UserDefaults
+    private let session: PrivateSession
+    private let expiry: ClipboardExpiry
+    private var revealTask: Task<Void, Never>?
+    private(set) var recognitionTask: Task<Void, Never>?
+    private var authenticationID: UUID?
+    private var currentClipID: UUID?
+    private var previousClipID: UUID?
+    private var nextPrune = Date.distantPast
+    private var undoTask: Task<Void, Never>?
+    private var lastChange: Int
     private var timer: Timer?
     private var noticeID = UUID()
 
-    init() {}
+    init(pasteboard: NSPasteboard = .general, defaults: UserDefaults = .standard, session: PrivateSession? = nil) {
+        self.defaults = defaults
+        self.session = session ?? PrivateSession(authenticator: MacAuthenticator())
+        expiry = ClipboardExpiry(board: pasteboard)
+        self.pasteboard = pasteboard
+        lastChange = pasteboard.changeCount
+        preferences = ShelfPreferences.load(from: defaults)
+        hasCaptured = defaults.bool(forKey: "hasCaptured")
+        paused = defaults.bool(forKey: "capturePaused")
+        resumeDate = defaults.object(forKey: "resumeDate") as? Date
+    }
 
-    init(library: Library) {
+    convenience init(library: Library, pasteboard: NSPasteboard = .general, defaults: UserDefaults = .standard, session: PrivateSession? = nil) {
+        self.init(pasteboard: pasteboard, defaults: defaults, session: session)
         self.library = library
         history = library.history
         loadHistoryLimit(from: library.history.unpinnedLimit)
     }
 
-    var visible: [Clip] { clips(matching: boardID, query: query) }
+    private(set) var visible: [Clip] = []
+    private var searchIndex = ClipSearchIndex()
+    var repeatedTitles: Set<String> { searchIndex.repeatedTitles }
+    private(set) var elsewhereCount = 0
+    private(set) var unpinnedCount = 0
+    var canClearFromShelf: Bool { boardID == nil && query.isEmpty && unpinnedCount > 0 }
+    var selected: Clip? { visible.first { $0.id == selection } ?? visible.first }
+    var currentRevision: Int { pasteboard.changeCount }
+    var isCompact: Bool { preferences.compact && !expanded }
 
-    func clips(matching board: UUID?, query rawQuery: String) -> [Clip] {
-        let term = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        return history.clips.filter { clip in
-            (board.map { clip.boards.contains($0) } ?? true) && clip.matches(term)
+    var previousClip: Clip? {
+        guard !paused, lastChange == pasteboard.changeCount, let currentClipID, let previousClipID,
+              history.clips.contains(where: { $0.id == currentClipID }) else { return nil }
+        return history.clips.first { $0.id == previousClipID }
+    }
+
+    func togglePreview(for clip: Clip) {
+        selection = clip.id
+        if preferences.compact {
+            expanded.toggle()
+        } else {
+            previewID = previewID == clip.id ? nil : clip.id
         }
     }
-    var selected: Clip? { visible.first { $0.id == selection } ?? visible.first }
+
+    func closeShelf() {
+        if authenticating { lockPrivateClips() }
+        conceal()
+        previewID = nil
+        actionMenuOpen = false
+        expanded = false
+        if !query.isEmpty { query = "" }
+    }
+
+    private func remember(_ id: UUID, after prior: UUID?) {
+        if prior != id { previousClipID = prior }
+        currentClipID = id
+    }
+
+    private func resetResults() {
+        selection = nil
+        previewID = nil
+        conceal()
+        refreshResults()
+    }
+
+    private func refreshResults() {
+        visible = clips(matching: boardID, query: query)
+        elsewhereCount = boardID != nil && visible.isEmpty && !query.isEmpty ? clips(matching: nil, query: query).count : 0
+        if let revealed, selected?.storageID != revealed.storageID { conceal() }
+    }
+
+    func clips(matching board: UUID?, query rawQuery: String) -> [Clip] {
+        ClipQuery(rawQuery).results(in: history.clips, board: board, index: searchIndex)
+    }
 
     func start() {
+        guard timer == nil else { return }
         do {
             let arguments = CommandLine.arguments
             let folder: URL
@@ -65,11 +172,17 @@ final class ShelfStore: ObservableObject {
                 let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
                 folder = LibraryLocation.folder(arguments: arguments, applicationSupport: root)
             }
-            let opened = try Library(folder: folder)
+            let opened = try LibraryLocation.open(folder: folder, smoke: smokeLibrary != nil)
             library = opened
             history = opened.history
             loadHistoryLimit(from: opened.history.unpinnedLimit)
-        } catch { notice = "Couldn’t open local history. \(error.localizedDescription)"; return }
+            startupError = nil
+            captureDenied = pasteboard.accessBehavior == .alwaysDeny
+            if smokeLibrary == nil { pruneByAge(); updateRecognition() }
+        } catch {
+            startupError = error.localizedDescription
+            return
+        }
         let timer = Timer(timeInterval: 0.45, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.capture() }
         }
@@ -77,28 +190,89 @@ final class ShelfStore: ObservableObject {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    func capture() {
-        let board = NSPasteboard.general
+    func capture(source: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) {
+        capture(sourceName: source?.localizedName ?? "Clipboard", bundleID: source?.bundleIdentifier)
+    }
+
+    func capture(sourceName: String, bundleID: String?) {
+        if smokeLibrary == nil, let resumeDate, resumeDate <= .now { paused = false }
+        if nextPrune <= .now && smokeLibrary == nil { pruneByAge() }
+        let board = pasteboard
+        let denied = board.accessBehavior == .alwaysDeny
+        if captureDenied != denied { captureDenied = denied }
         guard board.changeCount != lastChange else { return }
+        let prior = currentClipID
         lastChange = board.changeCount
-        captureDenied = board.accessBehavior == .alwaysDeny
+        currentClipID = nil
         if captureDenied {
             noteCapture("denied")
             return
         }
         guard smokeLibrary != nil || !paused, let library else { return }
-        guard let payload = Clipboard.read(board) else {
+        if let bundleID, smokeLibrary == nil, preferences.excludedApps[bundleID] != nil { return }
+        let includePrivate = smokeLibrary != nil || preferences.includePrivate
+        guard let payload = Clipboard.read(board, includePrivate: includePrivate) else {
             noteCapture("unreadable")
             return
         }
         do {
-            let app = NSWorkspace.shared.frontmostApplication
-            try library.record(payload, source: app?.localizedName ?? "Clipboard", sourceBundleID: app?.bundleIdentifier)
+            guard let clip = try library.record(payload, source: sourceName, sourceBundleID: bundleID, includePrivate: includePrivate) else { return }
+            remember(clip.id, after: prior)
             history = library.history
+            if clip.kind == .image, !clip.isPrivate { updateRecognition() }
             noteCapture("recorded")
         } catch {
             noteCapture("save-failed")
             message("Couldn’t save this clip. \(error.localizedDescription)")
+        }
+    }
+
+    func pause(for interval: TimeInterval) {
+        paused = true
+        resumeDate = Date().addingTimeInterval(interval)
+        defaults.set(resumeDate, forKey: "resumeDate")
+    }
+
+    func pruneByAge(now: Date = Date()) {
+        nextPrune = now.addingTimeInterval(60)
+        guard preferences.retentionDays > 0 else { return }
+        let cutoff = now.addingTimeInterval(-86_400 * Double(preferences.retentionDays))
+        guard history.clips.contains(where: { $0.boards.isEmpty && $0.date < cutoff }) else { return }
+        change { $0.clips.removeAll { $0.boards.isEmpty && $0.date < cutoff } }
+    }
+
+    private func updateRecognition() {
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        guard preferences.recognizeText else {
+            change { history in
+                for index in history.clips.indices { history.clips[index].recognizedText = nil }
+            }
+            return
+        }
+        let pending = history.clips.filter { $0.kind == .image && !$0.isPrivate && $0.recognizedText == nil }
+        guard !pending.isEmpty else { return }
+        recognitionTask = Task(priority: .utility) { [weak self] in
+            for clip in pending {
+                guard !Task.isCancelled else { return }
+                guard let bytes = self?.previewPayload(clip)?.imageData,
+                      let text = try? await ImageText.recognize(in: bytes) else { continue }
+                guard !Task.isCancelled else { return }
+                self?.indexRecognizedText(text, for: clip.storageID)
+            }
+        }
+    }
+
+    func indexRecognizedText(_ text: String, for storageID: UUID) {
+        guard preferences.recognizeText else { return }
+        change { state in
+            guard let index = state.clips.firstIndex(where: { $0.storageID == storageID }),
+                  state.clips[index].kind == .image, !state.clips[index].isPrivate else { return }
+            if let category = PrivateKind.classify(text) {
+                state.clips[index].protect(as: category)
+            } else {
+                state.clips[index].recognizedText = String(text.prefix(32_768))
+            }
         }
     }
 
@@ -107,7 +281,7 @@ final class ShelfStore: ObservableObject {
     private func noteCapture(_ status: String) {
         guard let smokeLibrary else { return }
         let behavior: String
-        switch NSPasteboard.general.accessBehavior {
+        switch pasteboard.accessBehavior {
         case .default: behavior = "default"
         case .ask: behavior = "ask"
         case .alwaysAllow: behavior = "alwaysAllow"
@@ -119,28 +293,118 @@ final class ShelfStore: ObservableObject {
     }
 
     func previewPayload(_ clip: Clip) -> Payload? {
-        try? library?.payload(for: clip.id)
+        guard !clip.isPrivate else { return nil }
+        return try? library?.payload(for: clip.id)
     }
 
-    func restore(_ clip: Clip, authorizeFile: (URL) -> URL?) -> Bool {
-        guard let library else { return false }
+    func authorize(_ clip: Clip, reason: String) async -> PrivateGrant? {
+        guard clip.isPrivate, !authenticating,
+              history.clips.contains(where: { $0.id == clip.id && $0.storageID == clip.storageID && $0.isPrivate }) else { return nil }
+        let request = UUID()
+        authenticationID = request
+        authenticating = true
+        let grant = await session.grant(for: clip, duration: TimeInterval(preferences.sessionSeconds), reason: reason)
+        guard authenticationID == request else { return nil }
+        authenticating = false
+        authenticationID = nil
+        guard let grant else {
+            message("Private clip stayed locked.")
+            return nil
+        }
+        guard history.clips.contains(where: { $0.id == clip.id && $0.storageID == clip.storageID && $0.isPrivate }) else { return nil }
+        return grant
+    }
+
+    func toggleReveal(_ clip: Clip) async {
+        if revealed?.storageID == clip.storageID { conceal(); return }
+        guard selected?.id == clip.id,
+              let grant = await authorize(clip, reason: "Reveal a private clip in Fold."),
+              selected?.storageID == clip.storageID, let library else { return }
         do {
-            var payload = try library.payload(for: clip.id)
-            if clip.kind == .files {
+            let payload = try library.payload(for: clip.id, grant: grant)
+            conceal()
+            revealed = RevealedClip(storageID: clip.storageID, payload: payload)
+            let duration = preferences.sessionSeconds > 0 ? min(session.remaining, 15) : 15
+            revealTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(duration))
+                if !Task.isCancelled { self?.conceal() }
+            }
+        } catch { message("Couldn’t open this private clip.") }
+    }
+
+    func conceal() {
+        revealTask?.cancel()
+        revealTask = nil
+        if revealed != nil { revealed = nil }
+    }
+
+    func lockPrivateClips() {
+        conceal()
+        authenticationID = nil
+        authenticating = false
+        session.lock()
+        expiry.clear()
+    }
+
+    func protect(_ clip: Clip) {
+        change { history in
+            guard let index = history.clips.firstIndex(where: { $0.storageID == clip.storageID }), !history.clips[index].isPrivate else { return }
+            history.clips[index].protect(as: .other)
+        }
+    }
+
+    func removeProtection(_ clip: Clip) async {
+        guard let grant = await authorize(clip, reason: "Remove protection and show this clip in Fold history."), let library else { return }
+        do {
+            let data = try library.payload(for: clip.id, grant: grant)
+            let restored = Clipboard.describe(data, source: clip.source, digest: clip.digest, id: clip.id)
+            conceal()
+            change { history in
+                guard let index = history.clips.firstIndex(where: { $0.storageID == clip.storageID }) else { return }
+                history.clips[index].privateKind = nil
+                history.clips[index].preview = restored.preview
+                history.clips[index].detail = restored.detail
+                history.clips[index].thumbnail = restored.thumbnail
+            }
+        } catch { message("Couldn’t remove protection.") }
+    }
+
+    func restore(_ requested: Clip, grant: PrivateGrant? = nil, plainText: Bool = false, authorizeFile: (URL) -> URL?) -> Bool {
+        guard let library, let clip = history.clips.first(where: { $0.id == requested.id && $0.storageID == requested.storageID }) else { return false }
+        let prior = pasteboard.changeCount == lastChange ? currentClipID : nil
+        do {
+            var payload = try library.payload(for: clip.id, grant: grant)
+            var updatedBookmarks = false
+            if plainText {
+                guard let text = Clipboard.plainText(payload) else {
+                    message("This clip has no plain text.")
+                    return false
+                }
+                payload = Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]])
+            }
+            if clip.kind == .files && !plainText {
                 let bookmarks = payload.fileBookmarks
-                try FileClips.restore(&payload, to: .general, authorize: authorizeFile)
-                if payload.fileBookmarks != bookmarks { try library.savePayload(payload, for: clip.id) }
-            } else if !Clipboard.write(payload, to: .general) {
+                let revision = pasteboard.changeCount
+                try FileClips.restore(&payload, to: pasteboard, concealed: clip.isPrivate, canPublish: {
+                    guard grant?.revoked != true, pasteboard.changeCount == revision else { return false }
+                    return history.clips.contains { $0.storageID == clip.storageID && $0.isPrivate == clip.isPrivate }
+                }, authorize: authorizeFile)
+                updatedBookmarks = payload.fileBookmarks != bookmarks
+            } else if !Clipboard.write(payload, to: pasteboard, concealed: clip.isPrivate) {
                 message("Couldn’t copy this clip.")
                 return false
             }
-            lastChange = NSPasteboard.general.changeCount
+            lastChange = pasteboard.changeCount
+            remember(clip.id, after: prior)
+            if clip.isPrivate { expiry.arm(seconds: preferences.clipboardSeconds) } else { expiry.cancel() }
+            if updatedBookmarks { try library.savePayload(payload, for: clip.id) }
             bumpToFront(clip)
             return true
         } catch CocoaError.userCancelled {
+            if grant?.revoked == true { message("Private clips locked. Authenticate again to copy the file.") }
             return false
         } catch {
-            message("Couldn’t restore this clip. \(error.localizedDescription)")
+            message(clip.isPrivate ? "Couldn’t restore this private clip." : "Couldn’t restore this clip. \(error.localizedDescription)")
             return false
         }
     }
@@ -156,6 +420,35 @@ final class ShelfStore: ObservableObject {
     func canCreateBoard(named name: String) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return !trimmed.isEmpty && !history.boards.contains { $0.name.localizedCaseInsensitiveCompare(trimmed) == .orderedSame }
+    }
+
+    func renameBoard(_ board: Board, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard board.id != Board.favorites.id, !trimmed.isEmpty,
+              !history.boards.contains(where: { $0.id != board.id && $0.name.localizedCaseInsensitiveCompare(trimmed) == .orderedSame }) else { return }
+        change { state in
+            if let index = state.boards.firstIndex(where: { $0.id == board.id }) { state.boards[index].name = trimmed }
+        }
+    }
+
+    func moveBoard(_ board: Board, by offset: Int) {
+        guard board.id != Board.favorites.id,
+              let index = history.boards.firstIndex(where: { $0.id == board.id }),
+              history.boards.indices.contains(index + offset), index + offset > 0 else { return }
+        change { $0.boards.swapAt(index, index + offset) }
+    }
+
+    func add(_ id: UUID, to board: Board) {
+        add([id], to: board)
+    }
+
+    func add(_ ids: Set<UUID>, to board: Board) {
+        guard history.boards.contains(where: { $0.id == board.id }), !ids.isEmpty else { return }
+        change { state in
+            for index in state.clips.indices where ids.contains(state.clips[index].id) {
+                state.clips[index].boards.insert(board.id)
+            }
+        }
     }
 
     @discardableResult
@@ -187,9 +480,14 @@ final class ShelfStore: ObservableObject {
         if boardID == id { boardID = nil }
     }
 
-    func clearUnpinned() {
-        change { $0.clips.removeAll { $0.boards.isEmpty } }
-        lastChange = NSPasteboard.general.changeCount
+    func clearUnpinned(_ scope: ClearScope? = nil) {
+        undoTask?.cancel()
+        undoItem = nil
+        change { $0.clips.removeAll { $0.boards.isEmpty && (scope?.includes($0) ?? true) } }
+        if let currentClipID, !history.clips.contains(where: { $0.id == currentClipID }) {
+            self.currentClipID = nil
+            expiry.clear()
+        }
     }
 
     private func applyHistoryLimit(previous: HistoryLimit) {
@@ -206,7 +504,10 @@ final class ShelfStore: ObservableObject {
             }
             history = library.history
             HistoryLimit.stored = historyLimit
-        } catch { message("Couldn’t save changes. \(error.localizedDescription)") }
+        } catch {
+            loadHistoryLimit(from: previousCap)
+            message("Couldn’t save changes. \(error.localizedDescription)")
+        }
     }
 
     private static func isStrictlyLowerCap(new: Int?, than old: Int?) -> Bool {
@@ -289,11 +590,31 @@ final class ShelfStore: ObservableObject {
     func delete(_ clip: Clip) {
         let cards = visible
         let wasSelected = selected?.id == clip.id
+        let snapshot = library?.deletionSnapshot(clip.id)
         change { $0.clips.removeAll { $0.id == clip.id } }
-        guard wasSelected, !history.clips.contains(where: { $0.id == clip.id }),
-              let index = cards.firstIndex(where: { $0.id == clip.id }) else { return }
+        guard !history.clips.contains(where: { $0.id == clip.id }) else { return }
+        if currentClipID == clip.id { currentClipID = nil; expiry.clear() }
+        undoTask?.cancel()
+        undoItem = snapshot
+        undoTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { self?.undoItem = nil }
+        }
+        guard wasSelected, let index = cards.firstIndex(where: { $0.id == clip.id }) else { return }
         let remaining = visible
         selection = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
+    }
+
+    func undoDelete() {
+        guard let undoItem, let library else { return }
+        do {
+            let restored = try library.undoDeletion(undoItem)
+            self.undoItem = nil
+            undoTask?.cancel()
+            history = library.history
+            if let restored { selection = restored }
+            else { message("Newer clips filled your history limit. The clip couldn’t be restored.") }
+        } catch { message("Couldn’t restore the deleted clip.") }
     }
 
     func message(_ text: String) {

@@ -11,6 +11,89 @@ final class GlassChromeTests: XCTestCase {
     }
 
     @MainActor
+    func testPrivateCardDoesNotRequestAPreviewPayload() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let clip = try fixture.copy("Example protected value", concealed: true)
+        var reads = 0
+        let card = ClipCard(clip: clip, load: { reads += 1; return nil }, paste: {}, copy: {}, favorite: {}, delete: {})
+        _ = try captureWindow(card, size: CGSize(width: 450, height: 360), scheme: .light, note: "locked card")
+        XCTAssertEqual(reads, 0)
+    }
+
+    @MainActor
+    func testShelfLayoutsAndSmallSettingsWindows() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let settings = FoldSettings()
+        let folder = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(".build/verification/fold-previews", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        store.destinationName = "Notes"
+        _ = try fixture.copy("let headline = \"Hello, world!\"")
+        _ = try fixture.copy("Design review\nLogistics and launch checklist")
+        _ = try fixture.copy("Design review\nTypography and contrast")
+        _ = try fixture.copy("#A676ED")
+        _ = try fixture.copy("https://github.com/example/atlas/issues/241")
+        let locked = try fixture.copy("Private sample", concealed: true)
+        let article = try fixture.copy("Trip notes\n\nMeet at the station by the north exit at 10.\nBring a jacket for the ferry.")
+        store.change { history in
+            for index in history.clips.indices {
+                let safari = history.clips[index].kind == .link
+                history.clips[index].source = safari ? "Safari" : "Notes"
+                history.clips[index].sourceBundleID = safari ? "com.apple.Safari" : "com.apple.Notes"
+                history.clips[index].date.addTimeInterval(-TimeInterval(180 * index))
+            }
+            history.boards.append(Board(id: UUID(), name: "Work"))
+        }
+        store.toggle(article, on: .favorites)
+        for (name, compact, selection, query) in [
+            ("shelf", false, article.id, ""), ("private", false, locked.id, ""),
+            ("compact", true, article.id, ""), ("results", true, article.id, "review")
+        ] {
+            store.preferences.compact = compact
+            store.query = query
+            store.selection = selection
+            let size = compact ? CGSize(width: Metrics.compactWidth, height: Metrics.compactHeight) :
+                CGSize(width: Metrics.panelWidth, height: Metrics.panelHeight)
+            let frames = FrameStore()
+            let shelf = HistorySplitView(store: store, canPaste: { true }, frameStore: frames)
+                .background(Color(red: 0.895, green: 0.91, blue: 0.935))
+            let shot = try captureWindow(shelf, size: size, scheme: .light, note: name)
+            let search = try XCTUnwrap(frames.frames["search"])
+            XCTAssertGreaterThanOrEqual(search.minX, 8)
+            XCTAssertLessThan(search.maxX, size.width)
+            XCTAssertGreaterThanOrEqual(search.width, compact ? 300 : 130)
+            XCTAssertEqual(frames.frames["card"] == nil, compact)
+            XCTAssertEqual(frames.frames["clear"] != nil, !compact && query.isEmpty)
+            if !compact {
+                let button = try XCTUnwrap(frames.frames["paste"])
+                let meta = try XCTUnwrap(frames.frames["card-meta"])
+                XCTAssertLessThanOrEqual(button.maxX, size.width - 12)
+                XCTAssertGreaterThan(meta.width, 80)
+                XCTAssertLessThan(meta.maxX, button.minX)
+            }
+            try shot.rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(name).png"))
+        }
+        for page in SettingsPage.allCases {
+            let size = CGSize(width: SettingsChrome.minWidth, height: SettingsChrome.minHeight)
+            let frames = FrameStore()
+            let view = FoldSettingsView(settings: settings, store: store, frameStore: frames, initialPage: page)
+                .background(Color(nsColor: .windowBackgroundColor))
+            let shot = try captureWindow(view, size: size, scheme: .light, note: page.title)
+            if page == .pinboards {
+                let list = try XCTUnwrap(frames.frames["pinboard-list"])
+                XCTAssertGreaterThan(list.width, 400)
+                XCTAssertLessThanOrEqual(list.maxX, size.width)
+                XCTAssertNil(frames.frames["pinboard-preview"])
+            }
+            try shot.rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("settings-\(page.rawValue).png"))
+        }
+    }
+
+    @MainActor
     func testPanelCornersLeaveNoShadowInLightAndDark() throws {
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let shot = try capture(CornerProbe(), size: CGSize(width: 280, height: 180), scheme: scheme)
@@ -545,7 +628,7 @@ final class GlassChromeTests: XCTestCase {
     }
 
     @MainActor
-    func testSettingsPreviewHostsTheRealPanel() throws {
+    func testWideSettingsKeepPinboardControlsAndContentsTogether() throws {
         let pinned = sampleClip(preview: "Pinned note", boards: [Board.favorites.id])
         let loose = sampleClip(preview: "Loose note")
         for scheme in [ColorScheme.light, ColorScheme.dark] {
@@ -553,18 +636,17 @@ final class GlassChromeTests: XCTestCase {
             defer { cleanup(made.folder) }
             made.store.boardID = Board.favorites.id
             let settings = FoldSettings()
-            let view = FoldSettingsView(
-                settings: settings,
-                store: made.store,
-                initialPage: .pinboards
-            )
-            .frame(width: 1420, height: 740)
-            let shot = try capture(view, size: CGSize(width: 1420, height: 740), scheme: scheme)
-            XCTAssertGreaterThan(shot.rep.pixelsWide, 1000, "\(scheme)")
-            XCTAssertGreaterThan(shot.rep.pixelsHigh, 600, "\(scheme)")
-            let chrome = try XCTUnwrap(pixel(shot, CGPoint(x: 40, y: 40)), "\(scheme)")
-            let preview = try XCTUnwrap(pixel(shot, CGPoint(x: 640, y: 120)), "\(scheme)")
-            XCTAssertGreaterThan(channelDelta(chrome, preview), 4, "\(scheme)")
+            let frames = FrameStore()
+            let view = FoldSettingsView(settings: settings, store: made.store, frameStore: frames, initialPage: .pinboards)
+            let size = CGSize(width: 1_420, height: 740)
+            _ = try captureWindow(view, size: size, scheme: scheme, note: "wide board manager")
+            let list = try XCTUnwrap(frames.frames["pinboard-list"])
+            let contents = try XCTUnwrap(frames.frames["board-contents"])
+            XCTAssertLessThanOrEqual(list.width, 600)
+            XCTAssertEqual(contents.minX, list.minX, accuracy: 1)
+            XCTAssertEqual(contents.maxX, list.maxX, accuracy: 1)
+            XCTAssertLessThanOrEqual(contents.maxY, size.height)
+            XCTAssertNil(frames.frames["pinboard-preview"])
         }
     }
 
@@ -643,7 +725,7 @@ final class GlassChromeTests: XCTestCase {
     }
 
     @MainActor
-    func testPinboardPreviewIsGlassAlignedAndUnfocused() throws {
+    func testShelfIsReadableAndUnfocusedOverBrightWallpaper() throws {
         let pinned = sampleClip(preview: "Pinned note", boards: [Board.favorites.id])
         let loose = sampleClip(preview: "Loose note")
         let focusStore = try makeStore(clips: [loose, pinned])
@@ -655,7 +737,7 @@ final class GlassChromeTests: XCTestCase {
         defer { focusHost.close() }
         withinGlassLimit(note: "preview focus") {
             focusHost.layoutExplicitly()
-            RunLoop.current.run(mode: .common, before: Date().addingTimeInterval(0.05))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
             focusHost.layoutExplicitly()
         }
         let field = try XCTUnwrap(textField(named: "Search", in: focusHost.window.contentView), "search field")
@@ -665,7 +747,7 @@ final class GlassChromeTests: XCTestCase {
         XCTAssertFalse(focusHost.window.firstResponder === field, "search is first responder")
         let sizes = [
             CGSize(width: 1420, height: 740),
-            CGSize(width: SettingsChrome.minWidth, height: SettingsChrome.minHeight)
+            CGSize(width: WallpaperLayout.minWidth, height: SettingsChrome.minHeight)
         ]
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             for size in sizes {
@@ -673,8 +755,7 @@ final class GlassChromeTests: XCTestCase {
                 defer { cleanup(made.folder) }
                 made.store.boardID = Board.favorites.id
                 let frames = FrameStore()
-                let settings = FoldSettings()
-                let view = PinboardProbe(settings: settings, store: made.store, frames: frames, size: size)
+                let view = PinboardProbe(store: made.store, frames: frames, size: size)
                 let mode = scheme == .dark ? "dark" : "light"
                 layoutWindow(view, size: size, scheme: scheme, note: "pinboard frames \(Int(size.width)) \(mode)")
                 let shot = try capture(view, size: size, scheme: scheme)
@@ -703,7 +784,7 @@ final class GlassChromeTests: XCTestCase {
                 print("pinboard corner \(scheme) \(Int(size.width)) diagonal \(String(format: "%.2f", diagonal)) band \(String(format: "%.2f", bands.left))")
                 XCTAssertEqual(diagonal, bands.left, accuracy: 1.5, "concentric \(scheme) \(size.width)")
                 XCTAssertGreaterThan(search.width, 40, "search \(scheme)")
-                XCTAssertGreaterThanOrEqual(scale, SettingsChrome.previewScaleFloor, "scale \(scheme) \(size.width)")
+                XCTAssertGreaterThanOrEqual(scale, WallpaperLayout.previewScaleFloor, "scale \(scheme) \(size.width)")
                 let page = try XCTUnwrap(pixel(shot, CGPoint(x: 300, y: 200)), "page \(scheme)")
                 let interior = preview.insetBy(dx: 28, dy: 28)
                 let spread = try XCTUnwrap(colorSpread(shot, in: interior), "spread \(scheme)")
@@ -791,7 +872,6 @@ private func iconReading(_ shot: Shot, in rect: CGRect, against ground: Ink) -> 
 
 private struct PinboardProbe: View {
     @Environment(\.colorScheme) private var scheme
-    var settings: FoldSettings
     var store: ShelfStore
     var frames: FrameStore
     var size: CGSize
@@ -802,8 +882,14 @@ private struct PinboardProbe: View {
             : Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 1)
         ZStack(alignment: .topLeading) {
             background
-            FoldSettingsView(settings: settings, store: store, frameStore: frames, initialPage: .pinboards)
-                .frame(width: size.width, height: size.height)
+            HStack(alignment: .top, spacing: 24) {
+                Color.clear.frame(width: 450).reportFrame("pinboard-list", space: "settings-canvas")
+                PinboardPreview(store: store, canPaste: { false }, frameStore: frames)
+            }
+            .padding(24)
+            .frame(width: size.width, height: size.height)
+            .coordinateSpace(name: "settings-canvas")
+            .onPreferenceChange(FramePreference.self) { frames.merge($0) }
         }
         .overlay(alignment: .topLeading) {
             Color.blue.frame(width: 8, height: 8)
@@ -1509,7 +1595,7 @@ private func slice(_ text: String, from start: String, until end: String) throws
 
 private func pump(_ seconds: TimeInterval) {
     withinGlassLimit(note: "pump") {
-        RunLoop.current.run(mode: .common, before: Date().addingTimeInterval(seconds))
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 }
 
@@ -2057,4 +2143,90 @@ private func attachPreview(_ shot: Shot, name: String, folder: URL, test: XCTest
     attachment.lifetime = .keepAlways
     test.add(attachment)
     try data.write(to: folder.appendingPathComponent("\(name).png"))
+}
+
+private enum WallpaperLayout {
+    static let previewScaleFloor: CGFloat = 0.8
+    static let cardMargin: CGFloat = 16
+    static var cardWidth: CGFloat { Metrics.panelWidth + cardMargin * 2 }
+    static var cardHeight: CGFloat { Metrics.panelHeight + cardMargin * 2 }
+    static var minWidth: CGFloat { (522 + cardWidth * previewScaleFloor).rounded(.up) }
+}
+
+private struct PinboardPreview: View {
+    @ObservedObject var store: ShelfStore
+    var canPaste: () -> Bool
+    var frameStore: FrameStore?
+
+    var body: some View {
+        GeometryReader { geo in
+            let fit = min(
+                max(geo.size.width, 1) / WallpaperLayout.cardWidth,
+                max(geo.size.height, 1) / WallpaperLayout.cardHeight
+            )
+            let scale = min(1, max(WallpaperLayout.previewScaleFloor, fit))
+            let margin = WallpaperLayout.cardMargin * scale
+            let panel = CGSize(width: Metrics.panelWidth * scale, height: Metrics.panelHeight * scale)
+            let card = CGSize(width: panel.width + margin * 2, height: panel.height + margin * 2)
+            let radius = (PanelSurface.cornerRadius + WallpaperLayout.cardMargin) * scale
+            ZStack(alignment: .topLeading) {
+                PreviewWallpaper(radius: radius)
+                    .frame(width: card.width, height: card.height)
+                    .reportFrame("pinboard-card", space: "settings-canvas")
+                HistorySplitView(
+                    store: store,
+                    canPaste: canPaste,
+                    interactive: false,
+                    frameStore: frameStore
+                )
+                .frame(width: Metrics.panelWidth, height: Metrics.panelHeight)
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(width: panel.width, height: panel.height, alignment: .topLeading)
+                .allowsHitTesting(false)
+                .focusable(false)
+                .accessibilityLabel("Panel preview")
+                .reportFrame("pinboard-preview", space: "settings-canvas")
+                .padding(margin)
+            }
+            .frame(width: card.width, height: card.height, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+}
+
+private struct PreviewWallpaper: View {
+    var radius: CGFloat
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(LinearGradient(
+                    stops: [
+                        .init(color: Self.color(0.99, 0.70, 0.14), location: 0),
+                        .init(color: Self.color(0.92, 0.20, 0.16), location: 0.55),
+                        .init(color: Self.color(0.84, 0.22, 0.48), location: 1)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ))
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(LinearGradient(
+                    colors: [Self.color(0.98, 0.36, 0.18), Self.color(0.98, 0.36, 0.18).opacity(0)],
+                    startPoint: .top,
+                    endPoint: .center
+                ))
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(EllipticalGradient(
+                    colors: [Self.color(1.0, 0.58, 0.10), Self.color(1.0, 0.58, 0.10).opacity(0)],
+                    center: .bottomLeading,
+                    startRadiusFraction: 0,
+                    endRadiusFraction: 0.8
+                ))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+
+    private static func color(_ red: Double, _ green: Double, _ blue: Double) -> Color {
+        Color(.sRGB, red: red, green: green, blue: blue, opacity: 1)
+    }
 }

@@ -45,12 +45,12 @@ struct HistorySplitView: View {
     @ObservedObject var store: ShelfStore
     var use: (Clip) -> Void = { _ in }
     var copy: (Clip) -> Void = { _ in }
+    var plainText: (Clip) -> Void = { _ in }
     var dismiss: () -> Void = {}
     var openSettings: () -> Void = {}
+    var showSettingsPage: (SettingsPage) -> Void = { _ in }
     var canPaste: () -> Bool = { false }
     var interactive = true
-    var usesBoardOverride = false
-    var boardOverride: UUID? = nil
     var showsCardFill = true
     var frameStore: FrameStore? = nil
     var panelDismissal: PanelDismissal? = nil
@@ -62,13 +62,19 @@ struct HistorySplitView: View {
     @State private var creatingBoard = false
     @State private var boardName = ""
     @State private var clipToRename: Clip?
+    @State private var clipToUnprotect: Clip?
     @State private var clipName = ""
     @State private var boardPendingRemoval: Board?
+    @State private var addingToBoard: Board?
+    @State private var clearing: ClearScope?
 
-    private var activeBoardID: UUID? { usesBoardOverride ? boardOverride : store.boardID }
-    private var displayed: [Clip] { store.clips(matching: activeBoardID, query: store.query) }
+    private var activeBoardID: UUID? { store.boardID }
+    private var displayed: [Clip] { store.visible }
+    private var compact: Bool { interactive && store.isCompact }
+    private var canInsert: Bool { interactive && canPaste() }
+    private var board: Board? { store.history.boards.first { $0.id == activeBoardID } }
+    private var insertionTitle: String { Clip.insertionTitle(canPaste: canInsert, destination: store.destinationName) }
     private var selectedClip: Clip? { displayed.first { $0.id == store.selection } ?? displayed.first }
-    private var onBoard: Bool { activeBoardID != nil }
     private var newName: String { boardName.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
@@ -76,43 +82,30 @@ struct HistorySplitView: View {
             VStack(spacing: 0) {
                 header
                     .padding(.horizontal, 14)
-                    .frame(height: Metrics.headerHeight)
+                    .padding(.vertical, compact ? 10 : 12)
+                if interactive { statusLine }
                 if let selectedClip {
-                    HStack(spacing: 12) {
+                    if compact {
                         historyList(displayed, selected: selectedClip.id)
-                            .frame(width: listWidth(in: geo.size.width))
-                        ClipCard(
-                            clip: selectedClip,
-                            query: store.query,
-                            canPaste: canPaste(),
-                            drawsFill: showsCardFill,
-                            load: { store.previewPayload(selectedClip) },
-                            paste: { use(selectedClip) },
-                            copy: { copy(selectedClip) },
-                            favorite: { store.toggle(selectedClip, on: .favorites) },
-                            delete: { store.delete(selectedClip) }
-                        )
-                        .id(selectedClip.storageID)
-                    }
-                    .padding([.horizontal, .bottom], 12)
-                    .popover(isPresented: Binding(get: { interactive && store.previewID == selectedClip.id }, set: { shown in
-                        if !shown { store.previewID = nil }
-                    })) {
-                        ClipCard(
-                            clip: selectedClip,
-                            query: store.query,
-                            canPaste: canPaste(),
-                            load: { store.previewPayload(selectedClip) },
-                            paste: { use(selectedClip) },
-                            copy: { copy(selectedClip) },
-                            favorite: { store.toggle(selectedClip, on: .favorites) },
-                            delete: { store.delete(selectedClip) }
-                        )
-                        .frame(width: 530, height: 390)
-                        .onExitCommand { store.previewID = nil }
+                            .padding(.horizontal, 4)
+                        compactFooter(selectedClip)
+                    } else {
+                        HStack(spacing: 12) {
+                            historyList(displayed, selected: selectedClip.id)
+                                .frame(width: listWidth(in: geo.size.width))
+                            card(for: selectedClip, popout: false)
+                        }
+                        .padding([.horizontal, .bottom], 12)
+                        .popover(isPresented: Binding(get: { interactive && store.previewID == selectedClip.id }, set: { shown in
+                            if !shown { store.previewID = nil }
+                        })) {
+                            card(for: selectedClip, popout: true)
+                                .frame(width: 530, height: 390)
+                                .onExitCommand { store.previewID = nil }
+                        }
                     }
                 } else {
-                    EmptyShelf(searching: !store.query.isEmpty, board: onBoard, paused: store.paused)
+                    emptyState
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -151,18 +144,8 @@ struct HistorySplitView: View {
                 .allowsHitTesting(false)
         }
         .accessibilityIdentifier(PanelChrome.identifier)
-        .onChange(of: store.boardID) { _, _ in
-            clearHover()
-            guard interactive else { return }
-            store.query = ""
-            store.selection = nil
-            store.previewID = nil
-        }
-        .onChange(of: store.query) { _, _ in
-            clearHover()
-            guard interactive else { return }
-            store.selection = nil
-        }
+        .onChange(of: store.boardID) { _, _ in clearHover() }
+        .onChange(of: store.query) { _, _ in clearHover() }
         .onChange(of: store.openCount) { _, _ in
             clearHover()
             creatingBoard = false
@@ -175,18 +158,35 @@ struct HistorySplitView: View {
         .onChange(of: creatingBoard) { _, open in
             panelDismissal?.setBoardPopover(open)
         }
+        .sheet(item: $addingToBoard) { board in AddClipsView(store: store, board: board) }
         .sheet(item: $clipToRename) { clip in
             VStack(alignment: .leading, spacing: 12) {
                 Text("Rename Clip").font(.headline)
                 TextField("Clip name", text: $clipName)
+                if clip.isPrivate {
+                    Text(Clip.safePrivateName(clipName) ? "This name is visible in history and search. Leave out sensitive details." : "That name looks sensitive. Choose a different name.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 HStack {
                     Spacer()
                     Button("Cancel") { clipToRename = nil }.keyboardShortcut(.cancelAction)
                     Button("Save") { rename(clip) }.keyboardShortcut(.defaultAction)
+                        .disabled(clip.isPrivate && !Clip.safePrivateName(clipName))
                 }
             }
             .padding(20)
             .frame(width: 320)
+        }
+        .confirmHistoryRemoval(scope: $clearing) { scope in
+            if store.canClearFromShelf { store.clearUnpinned(scope) }
+        }
+        .alert("Remove protection?", isPresented: Binding(
+            get: { clipToUnprotect != nil }, set: { if !$0 { clipToUnprotect = nil } }
+        ), presenting: clipToUnprotect) { clip in
+            Button("Cancel", role: .cancel) {}
+            Button("Remove Protection", role: .destructive) { Task { await store.removeProtection(clip) } }
+        } message: { _ in
+            Text("This clip will be visible in previews and search after you authenticate.")
         }
         .alert("Remove this pinboard?", isPresented: removalPresented) {
             Button("Cancel", role: .cancel) { boardPendingRemoval = nil }
@@ -194,6 +194,8 @@ struct HistorySplitView: View {
                 if let board = boardPendingRemoval { store.removeBoard(board.id) }
                 boardPendingRemoval = nil
             }
+        } message: {
+            Text("The clips will stay in history. Unpinned clips follow your history limits.")
         }
     }
 
@@ -213,53 +215,176 @@ struct HistorySplitView: View {
         Binding(get: { boardPendingRemoval != nil }, set: { if !$0 { boardPendingRemoval = nil } })
     }
 
-    private var header: some View {
-        HStack(spacing: Metrics.labelGap) {
-            BoardChipBar(
-                boards: store.history.boards,
-                selected: activeBoardID,
-                onSelect: { board in
-                    guard interactive else { return }
-                    store.boardID = board
-                },
-                onCreate: {
-                    guard interactive else { return }
-                    boardName = ""
-                    creatingBoard = true
-                },
-                onRemove: { board in
-                    guard interactive, board.id != Board.favorites.id else { return }
-                    boardPendingRemoval = board
+    @ViewBuilder private var header: some View {
+        Group {
+            if compact {
+                VStack(spacing: 8) {
+                    HStack(spacing: Metrics.labelGap) {
+                        search
+                        controls
+                    }
+                    boards
                 }
-            )
-            if let notice = store.notice {
-                Text(ShelfLabel.display(notice))
-                    .font(.system(size: 12))
-                    .foregroundStyle(GlassInk.readable)
-                    .lineLimit(1)
-                    .frame(maxWidth: 180)
-            } else if store.captureDenied || !store.shortcutAvailable {
-                Image(systemName: "exclamationmark.circle")
-                    .foregroundStyle(AttentionInk())
-                    .accessibilityLabel(store.captureDenied ? "Clipboard access denied" : "Shortcut unavailable")
-            }
-            search
-                .reportFrame("search")
-            ClearLabeledButton {
-                guard interactive else { return }
-                store.clearUnpinned()
-            }
-            HeaderIcon(symbol: store.paused ? "play.fill" : "pause.fill", tint: store.paused ? StatusInk.attention(scheme) : nil, label: store.paused ? "Resume Capture" : "Pause Capture") {
-                guard interactive else { return }
-                store.paused.toggle()
-            }
-            .reportFrame("pause")
-            HeaderIcon(symbol: "gearshape", tint: nil, label: "Settings") {
-                guard interactive else { return }
-                openSettings()
+            } else {
+                HStack(spacing: Metrics.labelGap) {
+                    boards
+                    search
+                    if interactive && store.canClearFromShelf {
+                        ClearLabeledButton(count: store.unpinnedCount) { clearing = ClearScope(store.history) }
+                    }
+                    controls
+                }
             }
         }
         .popover(isPresented: $creatingBoard, arrowEdge: .bottom) { newBoardForm }
+    }
+
+    private var boards: some View {
+        BoardChipBar(
+            boards: store.history.boards,
+            selected: activeBoardID,
+            onSelect: { board in if interactive { store.boardID = board } },
+            onCreate: {
+                guard interactive else { return }
+                boardName = ""
+                creatingBoard = true
+            },
+            onRemove: { board in
+                guard interactive, board.id != Board.favorites.id else { return }
+                boardPendingRemoval = board
+            },
+            onAdd: { board in addingToBoard = board },
+            onDrop: { id, board in if interactive { store.add(id, to: board) } }
+        )
+    }
+
+    @ViewBuilder private var controls: some View {
+        if interactive, !compact, let clip = selectedClip {
+            if store.preferences.compact && store.expanded {
+                HeaderIcon(symbol: "sidebar.right", tint: nil, label: "Collapse Preview") { store.expanded = false }
+            }
+            HeaderIcon(symbol: "list.bullet", tint: nil, label: "Clip Actions") { store.actionMenuOpen = true }
+                .background { ActionMenuAnchor(presented: $store.actionMenuOpen, actions: actions(clip)) }
+                .accessibilityHint("Command K")
+        }
+        HeaderIcon(symbol: store.paused ? "play.fill" : "pause.fill", tint: store.paused ? StatusInk.attention(scheme) : nil, label: store.paused ? "Resume Capture" : "Pause Capture") {
+            guard interactive else { return }
+            store.paused.toggle()
+        }
+        .contextMenu {
+            if !store.paused {
+                Button("Pause for 15 Minutes") { store.pause(for: 900) }
+                Button("Pause for 1 Hour") { store.pause(for: 3_600) }
+            } else {
+                Button("Resume Capture") { store.paused = false }
+            }
+        }
+        .reportFrame("pause")
+        HeaderIcon(symbol: "gearshape", tint: nil, label: "Settings") {
+            guard interactive else { return }
+            openSettings()
+        }
+    }
+
+    @ViewBuilder private var statusLine: some View {
+        if let notice = store.notice {
+            banner(notice, symbol: "info.circle") {
+                Button("Dismiss") { store.notice = nil }
+            }
+        } else if store.undoItem != nil {
+            banner("Clip deleted from history and pinboards.", symbol: "trash") {
+                Button("Undo  ⌘Z") { store.undoDelete() }
+            }
+        } else if store.captureDenied && !store.history.clips.isEmpty {
+            banner("Clipboard access is off. Fold can’t save new copies.", symbol: "exclamationmark.circle") {
+                Button("Settings…") { showSettingsPage(.capture) }
+            }
+        } else if store.paused && !store.history.clips.isEmpty {
+            let label = store.resumeDate.map { "Capture paused until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Clipboard capture is paused."
+            banner(label, symbol: "pause.circle") { Button("Resume") { store.paused = false } }
+        } else if !store.shortcutAvailable || !store.previousShortcutAvailable {
+            banner("A shortcut is in use by another app.", symbol: "exclamationmark.circle") {
+                Button("Change Shortcut…") { showSettingsPage(.general) }
+            }
+        }
+    }
+
+    private func banner(_ message: String, symbol: String, @ViewBuilder action: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(AttentionInk())
+            Text(message).font(.system(size: 12)).foregroundStyle(GlassInk.readable)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            action().controlSize(.small)
+        }
+        .padding(.horizontal, 22)
+        .padding(.bottom, 10)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func compactFooter(_ clip: Clip) -> some View {
+        HStack(spacing: 12) {
+            Button("Preview", systemImage: "sidebar.right") { store.togglePreview(for: clip) }
+                .buttonStyle(.plain)
+                .foregroundStyle(GlassInk.readable)
+            Text("Space").font(.caption).foregroundStyle(GlassInk.readable)
+            Spacer()
+            Button("Actions  ⌘K") { store.actionMenuOpen = true }
+                .buttonStyle(.plain)
+                .background { ActionMenuAnchor(presented: $store.actionMenuOpen, actions: actions(clip)) }
+            PasteButton(title: insertionTitle, action: canInsert ? { use(clip) } : { copy(clip) })
+        }
+        .padding(.horizontal, 20)
+        .frame(height: 52)
+    }
+
+    private func card(for clip: Clip, popout: Bool) -> some View {
+        let revealed = interactive && (store.previewID == nil || popout) && store.revealed?.storageID == clip.storageID
+        let unpin: (() -> Void)? = board.map { target in { store.toggle(clip, on: target) } }
+        return ClipCard(
+            clip: clip,
+            query: interactive ? store.query : "",
+            canPaste: canInsert,
+            drawsFill: popout || showsCardFill,
+            destination: interactive ? store.destinationName : nil,
+            privatePayload: revealed ? store.revealed?.payload : nil,
+            verifying: store.authenticating,
+            reveal: { if interactive { Task { await store.toggleReveal(clip) } } },
+            removeFromBoard: unpin,
+            inFavorites: board?.id == Board.favorites.id,
+            load: { store.previewPayload(clip) },
+            paste: { use(clip) },
+            copy: { copy(clip) },
+            favorite: { store.toggle(clip, on: .favorites) },
+            delete: { store.delete(clip) }
+        )
+        .id("\(clip.storageID)-\(clip.isPrivate)")
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if let reason = store.startupError {
+            EmptyShelf(symbol: "lock.trianglebadge.exclamationmark", title: "History unavailable", detail: reason, button: "Try Again") { store.start() }
+        } else if store.history.clips.isEmpty && store.captureDenied {
+            EmptyShelf(symbol: "doc.on.clipboard", title: "Clipboard access is off", detail: "Allow Fold in Privacy & Security → Paste from Other Apps to save new copies.", button: "Open Settings…") { showSettingsPage(.capture) }
+        } else if store.history.clips.isEmpty && store.paused {
+            EmptyShelf(symbol: "pause.circle", title: "Capture is paused", detail: "New copies will appear here when you resume.", button: "Resume Capture") { store.paused = false }
+        } else if interactive && !store.query.isEmpty {
+            let count = store.elsewhereCount
+            if count > 0 {
+                EmptyShelf(symbol: "magnifyingglass", title: "No matches on this pinboard", detail: "\(count) \(count == 1 ? "match" : "matches") in History.", button: "Search All History") { store.boardID = nil }
+            } else {
+                EmptyShelf(symbol: "magnifyingglass", title: "No matches", detail: "Try fewer words, app:Safari, type:image or type:private.", button: "Clear Search") { store.query = "" }
+            }
+        } else if let board {
+            let hasClips = !store.history.clips.isEmpty
+            EmptyShelf(symbol: "pin", title: "This pinboard is empty",
+                       detail: hasClips ? "Choose clips below or drag a clip onto \(board.name) in the shelf." : "Copy something to add it to History, then pin it here.",
+                       button: interactive && hasClips ? "Add Clips from History…" : nil) { addingToBoard = board }
+        } else if store.hasCaptured {
+            EmptyShelf(symbol: "doc.on.clipboard", title: "History is empty", detail: "Your next copy will appear here.", button: "Capture Settings…") { showSettingsPage(.capture) }
+        } else {
+            EmptyShelf(symbol: "doc.on.clipboard", title: "Your clipboard history", detail: "Copy text, a link, an image or a file. Press \(store.preferences.shelfShortcut.label) to find it here. Private clips stay hidden until you reveal them.", button: "Capture Settings…") { showSettingsPage(.capture) }
+        }
     }
 
     private var search: some View {
@@ -268,7 +393,7 @@ struct HistorySplitView: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(GlassInk.readable)
                 .accessibilityHidden(true)
-            ShelfSearchField(query: $store.query, focusRequest: store.searchFocusRequest, allowsKeyFocus: interactive) {
+            ShelfSearchField(query: $store.query, focusRequest: store.searchFocusRequest, allowsKeyFocus: interactive, compact: compact) {
                 if let clip = selectedClip { use(clip) }
             }
             if !store.query.isEmpty {
@@ -284,9 +409,10 @@ struct HistorySplitView: View {
             }
         }
         .padding(.horizontal, 10)
-        .frame(minWidth: 140, idealWidth: 220, maxWidth: 220)
+        .frame(minWidth: 136, idealWidth: compact ? 330 : 210, maxWidth: compact ? .infinity : 222)
         .frame(height: 30)
         .background(Capsule().fill(Color.primary.opacity(store.query.isEmpty ? 0.06 : 0.09)))
+        .reportFrame("search")
     }
 
     private var newBoardForm: some View {
@@ -330,7 +456,9 @@ struct HistorySplitView: View {
             clip: clip,
             selected: clip.id == selected,
             hovered: hoveredID == clip.id,
-            pressed: pressedID == clip.id
+            pressed: pressedID == clip.id,
+            search: interactive ? ClipQuery(store.query) : ClipQuery(""),
+            repeated: store.repeatedTitles.contains(clip.listTitle)
         )
         return row.modifier(RowInteractions(
             clipID: clip.id,
@@ -341,38 +469,69 @@ struct HistorySplitView: View {
             onSelect: { store.selection = clip.id }
         ))
         .reportFrame("row.\(clip.id.uuidString)")
-        .contextMenu { clipActions(clip) }
-        .accessibilityAction(named: "Paste") { use(clip) }
-        .accessibilityAction(named: "Copy") { copy(clip) }
-        .accessibilityAction(named: "Preview") { store.selection = clip.id; store.previewID = clip.id }
+        .contextMenu { ClipContextActions(actions: actions(clip)) }
+        .draggable(ClipReference(id: clip.id)) {
+            Label("Pin Clip", systemImage: clip.isPrivate ? "lock.fill" : "pin")
+                .padding(10).background(.regularMaterial, in: Capsule())
+        }
+        .accessibilityAction { use(clip) }
+        .accessibilityAction(named: Text(insertionTitle)) { use(clip) }
+        .accessibilityAction(named: "Copy Only") { copy(clip) }
+        .accessibilityAction(named: "Preview") { store.togglePreview(for: clip) }
         .accessibilityAction(named: "Favorite") { store.toggle(clip, on: .favorites) }
         .accessibilityAction(named: "Rename") { beginRename(clip) }
-        .accessibilityAction(named: "Delete") { store.delete(clip) }
+        .accessibilityAction(named: "Actions") { store.selection = clip.id; store.actionMenuOpen = true }
+        .accessibilityAction(named: "Delete Everywhere") { store.delete(clip) }
         .id(clip.id)
     }
 
-    @ViewBuilder private func clipActions(_ clip: Clip) -> some View {
-        Button("Preview") { store.selection = clip.id; store.previewID = clip.id }
-        Button("Copy Clip") { copy(clip) }
-        Button("Rename Clip…") { beginRename(clip) }
-        if canPaste() { Button("Paste into Previous App") { use(clip) } }
-        Menu("Pinboards") {
-            ForEach(store.history.boards) { board in
-                Button { store.toggle(clip, on: board) } label: {
-                    if clip.boards.contains(board.id) {
-                        Label(board.name, systemImage: "checkmark")
-                    } else {
-                        Text(board.name)
-                    }
-                }
+    private func actions(_ clip: Clip) -> [ClipAction] {
+        var items: [ClipAction] = []
+        if canInsert {
+            items.append(ClipAction(title: insertionTitle, symbol: "doc.on.clipboard", key: "\r", modifiers: []) { use(clip) })
+        }
+        items.append(ClipAction(title: "Copy Clip", symbol: "doc.on.doc", key: "c") { copy(clip) })
+        if clip.supportsPlainText {
+            items.append(ClipAction(title: canInsert ? "Paste as Plain Text" : "Copy as Plain Text", symbol: "textformat", key: "\r", modifiers: .option) {
+                plainText(clip)
+            })
+        }
+        let previewTitle = store.expanded ? "Collapse Preview" : "Preview"
+        items.append(ClipAction(title: previewTitle, symbol: "sidebar.right", key: " ", modifiers: [], group: true) { store.togglePreview(for: clip) })
+        items.append(ClipAction(title: "Rename Clip…", symbol: "pencil") { beginRename(clip) })
+        if clip.isPrivate {
+            let visible = store.revealed?.storageID == clip.storageID
+            items.append(ClipAction(title: visible ? "Hide" : "Reveal Temporarily", symbol: visible ? "eye.slash" : "eye") {
+                store.selection = clip.id
+                if compact { store.expanded = true }
+                Task { await store.toggleReveal(clip) }
+            })
+            items.append(ClipAction(title: "Remove Protection…", symbol: "lock.open") {
+                clipToUnprotect = clip
+            })
+            items.append(ClipAction(title: "Lock Private Clips", symbol: "lock.fill") { store.lockPrivateClips() })
+        } else {
+            items.append(ClipAction(title: "Make Private", symbol: "lock") { store.protect(clip) })
+        }
+        let favorite = clip.boards.contains(Board.favorites.id)
+        items.append(ClipAction(title: favorite ? "Remove from Favorites" : "Add to Favorites", symbol: favorite ? "star.slash" : "star", key: "d", group: true) {
+            store.toggle(clip, on: .favorites)
+        })
+        let pinboards = store.history.boards.map { target in
+            ClipAction(title: target.name, symbol: clip.boards.contains(target.id) ? "checkmark" : "pin") {
+                store.toggle(clip, on: target)
             }
         }
-        Divider()
-        Button("Delete Clip", role: .destructive) { store.delete(clip) }
+        items.append(ClipAction(title: "Pinboards", symbol: "pin", children: pinboards))
+        if let board, board.id != Board.favorites.id {
+            items.append(ClipAction(title: "Remove from \(board.name)", symbol: "pin.slash", key: "\u{8}", modifiers: []) { store.toggle(clip, on: board) })
+        }
+        items.append(ClipAction(title: "Delete Everywhere", symbol: "trash", key: board == nil ? "\u{8}" : "", modifiers: [], group: true, destructive: true) { store.delete(clip) })
+        return items
     }
 
     private func beginRename(_ clip: Clip) {
-        clipName = clip.listTitle
+        clipName = clip.customName ?? ""
         clipToRename = clip
     }
 
@@ -403,7 +562,8 @@ struct BoardChipBar: View {
     var onSelect: (UUID?) -> Void
     var onCreate: () -> Void
     var onRemove: (Board) -> Void
-    @Environment(\.colorScheme) private var scheme
+    var onAdd: ((Board) -> Void)?
+    var onDrop: ((UUID, Board) -> Void)?
 
     var chips: some View {
         HStack(spacing: 2) {
@@ -414,7 +574,9 @@ struct BoardChipBar: View {
                     onSelect(board.id)
                 }
                 .id(board.id.uuidString)
+                .modifier(BoardDropTarget(board: board, add: onDrop))
                 .contextMenu {
+                    if let onAdd { Button("Add Clips from History…") { onAdd(board) } }
                     if board.id != Board.favorites.id {
                         Button("Remove Pinboard") { onRemove(board) }
                     }
@@ -459,7 +621,7 @@ struct BoardChipBar: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .reportFrame(frame + ".label")
             }
-            .foregroundStyle(selected ? Color.primary : GlassInk.color(scheme))
+            .foregroundStyle(selected ? AnyShapeStyle(Color.primary) : AnyShapeStyle(GlassInk.readable))
             .padding(.horizontal, 10)
             .frame(height: 30)
             .background { if selected { Capsule().fill(Color.primary.opacity(ChipMetrics.selectedFill)) } }
@@ -468,6 +630,23 @@ struct BoardChipBar: View {
         .accessibilityLabel(ShelfLabel.display(title))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .reportFrame(frame)
+    }
+}
+
+private struct BoardDropTarget: ViewModifier {
+    var board: Board
+    var add: ((UUID, Board) -> Void)?
+    @State private var targeted = false
+
+    func body(content: Content) -> some View {
+        if let add {
+            content
+                .background { if targeted { Capsule().fill(Color.accentColor.opacity(0.22)) } }
+                .dropDestination(for: ClipReference.self) { references, _ in
+                    for reference in references { add(reference.id, board) }
+                    return !references.isEmpty
+                } isTargeted: { targeted = $0 }
+        } else { content }
     }
 }
 

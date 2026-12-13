@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Fold
 
@@ -70,14 +71,21 @@ final class HistoryRetentionTests: XCTestCase {
     private func writePayload(folder: URL, clip: Clip, body: String = "payload") throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let payload = Payload(items: [["public.utf8-plain-text": Data(body.utf8)]])
-        try PropertyListEncoder().encode(payload).write(to: payloadURL(folder: folder, clip: clip))
+        try Library.testCipher.write(payload, to: payloadURL(folder: folder, clip: clip))
     }
 
     private func stripUnpinnedLimitField(folder: URL) throws {
         let index = folder.appendingPathComponent("History.plist")
+        let legacy = try Library.testCipher.read(History.self, from: index)
+        for clip in legacy.clips {
+            let url = payloadURL(folder: folder, clip: clip)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            let value = try Library.testCipher.read(Payload.self, from: url)
+            try PropertyListEncoder().encode(value).write(to: url, options: .atomic)
+        }
         var format = PropertyListSerialization.PropertyListFormat.binary
         guard var plist = try PropertyListSerialization.propertyList(
-            from: Data(contentsOf: index),
+            from: PropertyListEncoder().encode(legacy),
             format: &format
         ) as? [String: Any] else { return }
         plist.removeValue(forKey: "unpinnedLimit")
@@ -129,8 +137,9 @@ final class HistoryRetentionTests: XCTestCase {
         XCTAssertEqual(reopened.history.clips.count, 511)
         XCTAssertNil(reopened.history.unpinnedLimit)
         XCTAssertEqual(reopened.historyLimit, .unlimited)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: payloadURL(folder: folder, clip: pinned).path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: payloadURL(folder: folder, clip: sample).path))
+        let migrated = try Library(folder: folder)
+        XCTAssertEqual(try migrated.payload(for: pinned.id).items.first?["public.utf8-plain-text"], Data("pinned-bytes".utf8))
+        XCTAssertEqual(try migrated.payload(for: sample.id).items.first?["public.utf8-plain-text"], Data("loose-bytes".utf8))
     }
 
     @MainActor
@@ -283,7 +292,10 @@ final class HistoryRetentionTests: XCTestCase {
         let folder = tempLibrary()
         defer { try? FileManager.default.removeItem(at: folder) }
         let clips = (0..<105).map { datedClip(preview: "U\($0)", age: TimeInterval($0)) }
-        let store = try openStore(folder: folder) { $0.clips = clips }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let store = ShelfStore(library: try Library(folder: folder), pasteboard: board)
+        store.change { $0.clips = clips }
         let target = try XCTUnwrap(store.history.clips.last)
         try writePayload(folder: folder, clip: target, body: "restore-me")
         XCTAssertTrue(store.restore(target, authorizeFile: { $0 }))
@@ -300,7 +312,7 @@ final class HistoryRetentionTests: XCTestCase {
         let store = try openStore(folder: folder) { $0.clips = (0..<120).map { datedClip(preview: "U\($0)", age: TimeInterval($0)) } }
         store.historyLimit = .fiveHundred
         let blob = try Data(contentsOf: historyIndex(folder: folder))
-        let decoded = try PropertyListDecoder().decode(History.self, from: blob)
+        let decoded = try Library.testCipher.open(History.self, data: blob, name: "History.plist")
         XCTAssertEqual(decoded.unpinnedLimit, 500)
         XCTAssertEqual(decoded.clips.map(\.id), store.history.clips.map(\.id))
         let reopened = try ShelfStore(library: Library(folder: folder))

@@ -56,6 +56,7 @@ final class ShelfStore: ObservableObject {
         didSet {
             lastChange = pasteboard.changeCount
             currentClipID = nil
+            pendingCopy = nil
             if paused && pasteStack.isRecording { pasteStack.isRecording = false }
             defaults.set(paused, forKey: "capturePaused")
             if !paused { resumeDate = nil; defaults.removeObject(forKey: "resumeDate") }
@@ -87,6 +88,16 @@ final class ShelfStore: ObservableObject {
     private var nextPrune = Date.distantPast
     private var undoTask: Task<Void, Never>?
     private var lastChange: Int
+    private struct PendingCopy {
+        let sourceName: String
+        let bundleID: String?
+        let prior: UUID?
+        let deadline: ContinuousClock.Instant
+        var includePrivate = true
+        var enqueueInStack = false
+    }
+    private var pendingCopy: PendingCopy?
+    private var nextMaintenance = ContinuousClock.now
     private var timer: Timer?
     private var noticeID = UUID()
 
@@ -189,42 +200,65 @@ final class ShelfStore: ObservableObject {
             startupError = error.localizedDescription
             return
         }
-        let timer = Timer(timeInterval: 0.45, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.capture() }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
         }
+        timer.tolerance = 0.015
         self.timer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    func capture(source: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) {
-        capture(sourceName: source?.localizedName ?? "Clipboard", bundleID: source?.bundleIdentifier)
+    /// Keep the fast idle path to a revision check. Refresh permission, pause and retention on a slower cadence.
+    func poll(now: ContinuousClock.Instant = .now) {
+        guard pendingCopy != nil || pasteboard.changeCount != lastChange || nextMaintenance <= now else { return }
+        nextMaintenance = now.advanced(by: .milliseconds(500))
+        capture(now: now)
     }
 
-    func capture(sourceName: String, bundleID: String?) {
+    func capture(source: NSRunningApplication? = NSWorkspace.shared.frontmostApplication, now: ContinuousClock.Instant = .now) {
+        capture(sourceName: source?.localizedName ?? "Clipboard", bundleID: source?.bundleIdentifier, now: now)
+    }
+
+    func capture(sourceName: String, bundleID: String?, now: ContinuousClock.Instant = .now) {
         if smokeLibrary == nil, let resumeDate, resumeDate <= .now { paused = false }
         if nextPrune <= .now && smokeLibrary == nil { pruneByAge() }
         let board = pasteboard
         let denied = board.accessBehavior == .alwaysDeny
         if captureDenied != denied { captureDenied = denied }
-        guard board.changeCount != lastChange else { return }
-        let prior = currentClipID
-        lastChange = board.changeCount
+        let revision = board.changeCount
+        let retry = revision == lastChange ? pendingCopy : nil
+        guard revision != lastChange || retry != nil else { return }
+        /// An unseen revision could have replaced the last known clip, even if this copy is a duplicate.
+        let prior = revision == (lastChange &+ 1) ? currentClipID : nil
+        lastChange = revision
         currentClipID = nil
+        pendingCopy = nil
         if captureDenied {
             noteCapture("denied")
             return
         }
         guard smokeLibrary != nil || !paused, let library else { return }
-        if let bundleID, smokeLibrary == nil, preferences.excludedApps[bundleID] != nil { return }
-        let includePrivate = smokeLibrary != nil || preferences.includePrivate
-        guard let payload = Clipboard.read(board, includePrivate: includePrivate) else {
+        let sources = [bundleID, retry?.bundleID].compactMap { $0 }
+        if smokeLibrary == nil, sources.contains(where: { preferences.excludedApps[$0] != nil }) { return }
+        /// Paste Previous can open the shelf and sample twice before a writer finishes the same revision.
+        var copy = retry ?? PendingCopy(sourceName: sourceName, bundleID: bundleID, prior: prior,
+                                        deadline: now.advanced(by: .milliseconds(100)),
+                                        enqueueInStack: smokeLibrary == nil && pasteStack.isRecording)
+        if smokeLibrary == nil, !preferences.includePrivate { copy.includePrivate = false }
+        if smokeLibrary == nil, !pasteStack.isRecording { copy.enqueueInStack = false }
+        if now < copy.deadline, board.types?.isEmpty == true {
+            pendingCopy = copy
+            return
+        }
+        guard board.changeCount == revision, let payload = Clipboard.read(board, includePrivate: copy.includePrivate),
+              board.changeCount == revision else {
             noteCapture("unreadable")
             return
         }
         do {
-            guard let clip = try library.record(payload, source: sourceName, sourceBundleID: bundleID, includePrivate: includePrivate) else { return }
-            remember(clip.id, after: prior)
-            if pasteStack.isRecording && smokeLibrary == nil {
+            guard let clip = try library.record(payload, source: copy.sourceName, sourceBundleID: copy.bundleID, includePrivate: copy.includePrivate) else { return }
+            remember(clip.id, after: copy.prior)
+            if copy.enqueueInStack && smokeLibrary == nil {
                 pasteStack.enqueue(clip.id)
             }
             history = library.history
@@ -404,6 +438,7 @@ final class ShelfStore: ObservableObject {
                 return false
             }
             lastChange = pasteboard.changeCount
+            pendingCopy = nil
             remember(clip.id, after: prior)
             if clip.isPrivate { expiry.arm(seconds: preferences.clipboardSeconds) } else { expiry.cancel() }
             if updatedBookmarks { try library.savePayload(payload, for: clip.id) }

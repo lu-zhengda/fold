@@ -46,6 +46,8 @@ struct HistorySplitView: View {
     var use: (Clip) -> Void = { _ in }
     var copy: (Clip) -> Void = { _ in }
     var plainText: (Clip) -> Void = { _ in }
+    var transform: (Clip, ClipTransform) -> Void = { _, _ in }
+    var openItem: (Clip) -> Void = { _ in }
     var dismiss: () -> Void = {}
     var openSettings: () -> Void = {}
     var showSettingsPage: (SettingsPage) -> Void = { _ in }
@@ -341,6 +343,12 @@ struct HistorySplitView: View {
     private func card(for clip: Clip, popout: Bool) -> some View {
         let revealed = interactive && (store.previewID == nil || popout) && store.revealed?.storageID == clip.storageID
         let unpin: (() -> Void)? = board.map { target in { store.toggle(clip, on: target) } }
+        let recognizedAction: (() -> Void)? = (!clip.isPrivate && clip.kind == .image && clip.hasRecognizedText) ? {
+            if interactive { transform(clip, .recognizedText) }
+        } : nil
+        let linkAction: (() -> Void)? = (!clip.isPrivate && clip.kind == .link) ? {
+            if interactive { openItem(clip) }
+        } : nil
         return ClipCard(
             clip: clip,
             query: interactive ? store.query : "",
@@ -350,6 +358,8 @@ struct HistorySplitView: View {
             privatePayload: revealed ? store.revealed?.payload : nil,
             verifying: store.authenticating,
             reveal: { if interactive { Task { await store.toggleReveal(clip) } } },
+            copyRecognizedText: recognizedAction,
+            openLink: linkAction,
             removeFromBoard: unpin,
             inFavorites: board?.id == Board.favorites.id,
             load: { store.previewPayload(clip) },
@@ -491,11 +501,18 @@ struct HistorySplitView: View {
             items.append(ClipAction(title: insertionTitle, symbol: "doc.on.clipboard", key: "\r", modifiers: []) { use(clip) })
         }
         items.append(ClipAction(title: "Copy Clip", symbol: "doc.on.doc", key: "c") { copy(clip) })
-        if clip.supportsPlainText {
-            items.append(ClipAction(title: canInsert ? "Paste as Plain Text" : "Copy as Plain Text", symbol: "textformat", key: "\r", modifiers: .option) {
-                plainText(clip)
-            })
-        }
+        items.append(contentsOf: ClipActionBuilder.transformActions(
+            for: clip,
+            canInsert: canInsert,
+            transform: { kind in
+                if kind == .plainText {
+                    plainText(clip)
+                } else {
+                    transform(clip, kind)
+                }
+            },
+            openItem: { openItem(clip) }
+        ))
         let previewTitle = store.expanded ? "Collapse Preview" : "Preview"
         items.append(ClipAction(title: previewTitle, symbol: "sidebar.right", key: " ", modifiers: [], group: true) { store.togglePreview(for: clip) })
         items.append(ClipAction(title: "Rename Clip…", symbol: "pencil") { beginRename(clip) })

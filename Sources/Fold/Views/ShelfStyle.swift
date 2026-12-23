@@ -54,6 +54,30 @@ extension Clip {
 
     var supportsPlainText: Bool { kind != .image && kind != .files }
 
+    var hasRecognizedText: Bool {
+        !isPrivate && recognizedText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    }
+
+    var colorValue: ClipColor? {
+        !isPrivate && kind == .color ? ClipColor.parse(preview) : nil
+    }
+
+    var alternateTransform: ClipTransform? {
+        if isPrivate {
+            if privateKind == .verificationCode { return .verificationCode }
+            return supportsPlainText ? .plainText : nil
+        }
+        switch kind {
+        case .image: return hasRecognizedText ? .recognizedText : nil
+        case .files: return .filePath
+        case .text, .link, .color, .code: return .plainText
+        }
+    }
+
+    var canOpenExternally: Bool {
+        !isPrivate && (kind == .link || kind == .files)
+    }
+
     static func insertionTitle(canPaste: Bool, destination: String?) -> String {
         guard canPaste else { return "Copy" }
         guard let destination, !destination.isEmpty else { return "Paste" }
@@ -61,9 +85,6 @@ extension Clip {
     }
 
     var swatch: Color {
-        var hex = String(preview.dropFirst())
-        if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }
-        let rgb = UInt32(hex, radix: 16) ?? 0
-        return Color(red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
+        colorValue?.swiftUIColor ?? Color(red: 0, green: 0, blue: 0)
     }
 }

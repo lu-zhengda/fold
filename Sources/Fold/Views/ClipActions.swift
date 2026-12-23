@@ -23,6 +23,122 @@ struct ClipAction {
     var run: () -> Void = {}
 }
 
+enum ClipActionBuilder {
+    static func transformActions(
+        for clip: Clip,
+        canInsert: Bool,
+        transform: @escaping (ClipTransform) -> Void,
+        openItem: @escaping () -> Void
+    ) -> [ClipAction] {
+        let verb = canInsert ? "Paste" : "Copy"
+        var items: [ClipAction] = []
+        if clip.isPrivate {
+            if clip.privateKind == .verificationCode {
+                items.append(ClipAction(
+                    title: "\(verb) Code Only",
+                    symbol: ClipTransform.verificationCode.symbol,
+                    key: "\r",
+                    modifiers: .option
+                ) { transform(.verificationCode) })
+            } else if clip.supportsPlainText {
+                items.append(ClipAction(
+                    title: "\(verb) as Plain Text",
+                    symbol: ClipTransform.plainText.symbol,
+                    key: "\r",
+                    modifiers: .option
+                ) { transform(.plainText) })
+            }
+            return items
+        }
+
+        switch clip.kind {
+        case .image:
+            if clip.hasRecognizedText {
+                items.append(ClipAction(
+                    title: "\(verb) Text from Image",
+                    symbol: ClipTransform.recognizedText.symbol,
+                    key: "\r",
+                    modifiers: .option
+                ) { transform(.recognizedText) })
+            }
+        case .files:
+            let plural = clip.preview.contains("\n")
+            items.append(ClipAction(
+                title: plural ? "\(verb) File Paths" : "\(verb) File Path",
+                symbol: ClipTransform.filePath.symbol,
+                key: "\r",
+                modifiers: .option
+            ) { transform(.filePath) })
+            items.append(ClipAction(
+                title: "Reveal in Finder",
+                symbol: "folder",
+                key: "o"
+            ) { openItem() })
+        case .link:
+            items.append(ClipAction(
+                title: "\(verb) as Plain Text",
+                symbol: ClipTransform.plainText.symbol,
+                key: "\r",
+                modifiers: .option
+            ) { transform(.plainText) })
+            items.append(ClipAction(
+                title: "Open Link",
+                symbol: "safari",
+                key: "o"
+            ) { openItem() })
+            if ClipTransform.canCleanLink(clip.preview) {
+                items.append(ClipAction(
+                    title: "\(verb) Clean Link",
+                    symbol: ClipTransform.cleanLink.symbol
+                ) { transform(.cleanLink) })
+            }
+            items.append(ClipAction(
+                title: "\(verb) as Markdown Link",
+                symbol: ClipTransform.markdownLink.symbol
+            ) { transform(.markdownLink) })
+        case .color:
+            items.append(ClipAction(
+                title: "\(verb) as Plain Text",
+                symbol: ClipTransform.plainText.symbol,
+                key: "\r",
+                modifiers: .option
+            ) { transform(.plainText) })
+            if let color = clip.colorValue {
+                let formats: [(ClipTransform, String)] = [
+                    (.colorRGB, "RGB (\(color.rgbString))"),
+                    (.colorHSL, "HSL (\(color.hslString))"),
+                    (.colorSwiftUI, "SwiftUI")
+                ]
+                items.append(ClipAction(
+                    title: "\(verb) Color As",
+                    symbol: "paintpalette",
+                    children: formats.map { kind, label in
+                        ClipAction(title: label, symbol: kind.symbol) { transform(kind) }
+                    }
+                ))
+            }
+        case .text, .code:
+            items.append(ClipAction(
+                title: "\(verb) as Plain Text",
+                symbol: ClipTransform.plainText.symbol,
+                key: "\r",
+                modifiers: .option
+            ) { transform(.plainText) })
+            let transforms = ClipTransform.availableTextTransforms(for: clip)
+            if !transforms.isEmpty {
+                items.append(ClipAction(
+                    title: "Transform",
+                    symbol: "wand.and.stars",
+                    children: transforms.map { kind in
+                        ClipAction(title: kind.title, symbol: kind.symbol) { transform(kind) }
+                    }
+                ))
+            }
+        }
+        return items
+    }
+}
+
 /// Use the same commands for the keyboard menu and a row's contextual menu.
 struct ClipContextActions: View {
     let actions: [ClipAction]

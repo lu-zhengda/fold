@@ -369,20 +369,71 @@ final class ShelfStore: ObservableObject {
         } catch { message("Couldn’t remove protection.") }
     }
 
-    func restore(_ requested: Clip, grant: PrivateGrant? = nil, plainText: Bool = false, authorizeFile: (URL) -> URL?) -> Bool {
+    func linkURL(for clip: Clip) -> URL? {
+        guard !clip.isPrivate, clip.kind == .link else { return nil }
+        let raw = (previewPayload(clip).flatMap(Clipboard.plainText) ?? clip.preview)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty else { return nil }
+        return url
+    }
+
+    func existingFileURLs(for clip: Clip) -> [URL] {
+        guard !clip.isPrivate, clip.kind == .files, let payload = previewPayload(clip) else { return [] }
+        let key = NSPasteboard.PasteboardType.fileURL.rawValue
+        return payload.items.enumerated().compactMap { index, item -> URL? in
+            guard let bytes = item[key], let original = URL(dataRepresentation: bytes, relativeTo: nil),
+                  original.isFileURL else { return nil }
+            var stale = false
+            let candidate: URL
+            if let bookmark = payload.fileBookmarks?[index],
+               let resolved = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI, .withoutMounting],
+                                       relativeTo: nil, bookmarkDataIsStale: &stale),
+               resolved.isFileURL {
+                candidate = resolved
+            } else {
+                candidate = original
+            }
+            let scoped = candidate.startAccessingSecurityScopedResource()
+            defer { if scoped { candidate.stopAccessingSecurityScopedResource() } }
+            return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
+        }
+    }
+
+    func restore(_ requested: Clip, grant: PrivateGrant? = nil, plainText: Bool = false, transform: ClipTransform? = nil, authorizeFile: (URL) -> URL?) -> Bool {
         guard let library, let clip = history.clips.first(where: { $0.id == requested.id && $0.storageID == requested.storageID }) else { return false }
         let prior = pasteboard.changeCount == lastChange ? currentClipID : nil
+        let activeTransform = transform ?? (plainText ? .plainText : nil)
         do {
-            var payload = try library.payload(for: clip.id, grant: grant)
+            var payload: Payload
             var updatedBookmarks = false
-            if plainText {
-                guard let text = Clipboard.plainText(payload) else {
-                    message("This clip has no plain text.")
+            if activeTransform == .recognizedText {
+                guard !clip.isPrivate, let text = clip.recognizedText,
+                      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    message("This image has no recognized text.")
                     return false
                 }
                 payload = Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]])
+            } else {
+                payload = try library.payload(for: clip.id, grant: grant)
+                if let activeTransform {
+                    guard let text = ClipTransform.apply(activeTransform, to: payload, clip: clip) else {
+                        switch activeTransform {
+                        case .plainText:
+                            message("This clip has no plain text.")
+                        case .verificationCode:
+                            message("Couldn’t find a verification code in this clip.")
+                        default:
+                            message("Couldn’t apply \(activeTransform.title.lowercased()) to this clip.")
+                        }
+                        return false
+                    }
+                    payload = Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]])
+                }
             }
-            if clip.kind == .files && !plainText {
+            if clip.kind == .files && activeTransform == nil {
                 let bookmarks = payload.fileBookmarks
                 let revision = pasteboard.changeCount
                 try FileClips.restore(&payload, to: pasteboard, concealed: clip.isPrivate, canPublish: {

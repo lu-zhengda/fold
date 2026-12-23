@@ -280,46 +280,92 @@ struct FoldSettingsView: View {
         }
     }
 
+    private enum ShortcutSlot {
+        case shelf
+        case previous
+        case stack
+    }
+
     private var shortcutCard: some View {
         card {
             labeledRow(symbol: "keyboard", title: "Open Fold") {
                 if store.preferences.shelfShortcut != .shelf {
                     Button("Reset") {
-                        if GlobalShortcut.shelf.conflicts(with: store.preferences.previousShortcut) {
-                            shortcutWarning = "Paste Previous is using the default shortcut."
+                        if GlobalShortcut.shelf.conflicts(with: store.preferences.previousShortcut)
+                            || GlobalShortcut.shelf.conflicts(with: store.preferences.stackShortcut) {
+                            shortcutWarning = "Another Fold shortcut is using the default shortcut."
                         } else {
                             store.preferences.shelfShortcut = .shelf
                             shortcutWarning = nil
                         }
                     }.buttonStyle(.plain)
                 }
-                recorder(previous: false)
+                recorder(.shelf)
             }
             hairline
             labeledRow(symbol: "clock.arrow.circlepath", title: "Paste Previous") {
                 if store.preferences.previousShortcut != nil {
                     Button("Remove") { store.preferences.previousShortcut = nil; shortcutWarning = nil }.buttonStyle(.plain)
                 }
-                recorder(previous: true)
+                recorder(.previous)
+            }
+            hairline
+            labeledRow(symbol: "square.stack.3d.down.right", title: "Paste Stack") {
+                if store.preferences.stackShortcut != .stack {
+                    Button("Reset") {
+                        if GlobalShortcut.stack.conflicts(with: store.preferences.shelfShortcut)
+                            || GlobalShortcut.stack.conflicts(with: store.preferences.previousShortcut) {
+                            shortcutWarning = "Another Fold shortcut is using the default shortcut."
+                        } else {
+                            store.preferences.stackShortcut = .stack
+                            shortcutWarning = nil
+                        }
+                    }.buttonStyle(.plain)
+                }
+                if store.preferences.stackShortcut != nil {
+                    Button("Remove") { store.preferences.stackShortcut = nil; shortcutWarning = nil }.buttonStyle(.plain)
+                }
+                recorder(.stack)
             }
             if let shortcutWarning {
                 caption(shortcutWarning)
-            } else if !store.shortcutAvailable || !store.previousShortcutAvailable {
-                caption("\(store.shortcutAvailable ? "Paste Previous" : "Open Fold") is unavailable. Choose a shortcut that another app isn’t using.")
+            } else if !store.shortcutAvailable || !store.previousShortcutAvailable || !store.stackShortcutAvailable {
+                let name = !store.shortcutAvailable ? "Open Fold" : (!store.previousShortcutAvailable ? "Paste Previous" : "Paste Stack")
+                caption("\(name) is unavailable. Choose a shortcut that another app isn’t using.")
             } else {
                 caption("Paste Previous restores the clip you just replaced. Private clips still require authentication.")
             }
         }
     }
 
-    private func recorder(previous: Bool) -> some View {
-        ShortcutRecorder(
-            label: previous ? "Paste Previous shortcut" : "Open Fold shortcut",
-            shortcut: previous ? store.preferences.previousShortcut : store.preferences.shelfShortcut,
-            conflict: previous ? store.preferences.shelfShortcut : store.preferences.previousShortcut,
+    private func recorder(_ slot: ShortcutSlot) -> some View {
+        let label: String
+        let current: GlobalShortcut?
+        let others: [GlobalShortcut]
+        switch slot {
+        case .shelf:
+            label = "Open Fold shortcut"
+            current = store.preferences.shelfShortcut
+            others = [store.preferences.previousShortcut, store.preferences.stackShortcut].compactMap { $0 }
+        case .previous:
+            label = "Paste Previous shortcut"
+            current = store.preferences.previousShortcut
+            others = [store.preferences.shelfShortcut, store.preferences.stackShortcut].compactMap { $0 }
+        case .stack:
+            label = "Paste Stack shortcut"
+            current = store.preferences.stackShortcut
+            others = [store.preferences.shelfShortcut, store.preferences.previousShortcut].compactMap { $0 }
+        }
+        return ShortcutRecorder(
+            label: label,
+            shortcut: current,
+            conflicts: others,
             apply: { value in
-                if previous { store.preferences.previousShortcut = value }
-                else { store.preferences.shelfShortcut = value }
+                switch slot {
+                case .shelf: store.preferences.shelfShortcut = value
+                case .previous: store.preferences.previousShortcut = value
+                case .stack: store.preferences.stackShortcut = value
+                }
             },
             changed: { store.recordingShortcut = $0 },
             warn: { shortcutWarning = $0 }

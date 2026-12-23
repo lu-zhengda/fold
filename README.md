@@ -36,12 +36,14 @@ Copy some text, a link, an image or a Finder item. If macOS asks, allow Fold to 
 | Action | Shortcut |
 | --- | --- |
 | Open or close the shelf | ⌃⌥V, configurable in General |
+| Start Paste Stack or paste the next queued clip | ⌃⌥⇧V, configurable in General |
 | Find a clip | Type anywhere in the list, or press ⌘F |
 | Copy or paste to the named app | Return or double-click |
 | Copy only | ⌘C with a clip selected |
 | Use plain text for this copy or paste | ⌥Return |
 | Show or hide a larger preview | Space with the list focused |
 | Open clip actions | ⌘K or right-click a row |
+| Add selected clip to Paste Stack | ⌘S |
 | Toggle Favorites | ⌘D |
 | Open History, Favorites or another pinboard | ⌘1 through ⌘9 |
 | Create a pinboard | ⌘N |
@@ -53,7 +55,9 @@ Copy some text, a link, an image or a Finder item. If macOS asks, allow Fold to 
 
 **Return follows the button.** When it says **Copy**, press ⌘V in the destination app. When it says **Paste into Notes**, for example, Fold waits for Notes to have focus and checks that the clipboard is unchanged before sending ⌘V. Turn on **Auto Paste** in General and grant Accessibility access for one-step pasting. Clipboard read permission is separate. You can use history without granting Accessibility access.
 
-**Paste Previous** is optional. Record a global shortcut in General to restore the item you just replaced. It follows Auto Paste and private authentication settings. If Fold cannot identify the previous copy, it opens the shelf. For either shortcut, use Control, Option or Shift–Command with a letter or number.
+**Paste Previous** is optional. Record a global shortcut in General to restore the item you just replaced. It follows Auto Paste and private authentication settings. If Fold cannot identify the previous copy, it opens the shelf. For any global shortcut, use Control, Option or Shift–Command with a letter or number.
+
+**Paste Stack** queues multiple copies and pastes them one by one in order (FIFO or LIFO). Press **Control–Option–Shift–V** (or toggle Paste Stack in the shelf or menu bar) to record new copies into a floating stack, or press **⌘S** on clips in the shelf to queue existing items. Press **Control–Option–Shift–V** again to paste each queued clip in sequence without reopening the shelf. Private clips stay masked in the stack and still require authentication when pasted.
 
 ### Find and organize clips
 

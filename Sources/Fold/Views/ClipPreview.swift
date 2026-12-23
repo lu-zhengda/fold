@@ -276,6 +276,7 @@ struct ClipRowView: View {
     var pressed: Bool
     var search = ClipQuery("")
     var repeated = false
+    var stackIndex: Int? = nil
     @Environment(\.colorScheme) private var scheme
 
     private var ink: Color { selected ? Color.white : Color.primary }
@@ -300,6 +301,16 @@ struct ClipRowView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 10)
             Spacer(minLength: Metrics.labelGap)
+            if let stackIndex {
+                Text("\(stackIndex)")
+                    .font(.system(size: 10, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(selected ? SolidAccent.fill : Color.white)
+                    .frame(minWidth: 16, minHeight: 16)
+                    .padding(.horizontal, 3)
+                    .background(Capsule().fill(selected ? Color.white : SolidAccent.fill))
+                    .padding(.trailing, Metrics.labelGap)
+            }
             if clip.boards.contains(Board.favorites.id) {
                 Image(systemName: "star.fill")
                     .font(.system(size: 9))

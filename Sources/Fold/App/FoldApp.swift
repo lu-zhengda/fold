@@ -24,10 +24,12 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
     private let store = ShelfStore(pasteboard: LibraryLocation.pasteboard)
     private lazy var settings = FoldSettings()
     private let settingsPresenter = SettingsWindowPresenter()
+    private let stackPanel = PasteStackPanelController()
     private var panel: NSPanel!
     private var status: NSStatusItem!
     private var hotKey: HotKey?
     private var previousHotKey: HotKey?
+    private var stackHotKey: HotKey?
     private var observers = Set<AnyCancellable>()
     private let feedback = ClipboardFeedback()
     private var actionID = UUID()
@@ -60,6 +62,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
             store: store, use: { [weak self] in self?.use($0) },
             copy: { [weak self] in self?.use($0, copyOnly: true) },
             plainText: { [weak self] in self?.use($0, plainText: true) },
+            pasteStackNext: { [weak self] in self?.pasteNextFromStack(plainText: false) },
             dismiss: { [weak self] in self?.hide() },
             openSettings: { [weak self] in self?.openSettings() },
             showSettingsPage: { [weak self] page in
@@ -69,7 +72,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
             canPaste: { [weak self] in self?.canPaste ?? false },
             panelDismissal: dismissal
         ))
-        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = status.button {
             button.target = self
             button.action = #selector(statusClick)
@@ -87,21 +90,52 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
 
     private func observeShelf() {
         store.$preferences.removeDuplicates { lhs, rhs in
-            lhs.shelfShortcut == rhs.shelfShortcut && lhs.previousShortcut == rhs.previousShortcut
+            lhs.shelfShortcut == rhs.shelfShortcut
+                && lhs.previousShortcut == rhs.previousShortcut
+                && lhs.stackShortcut == rhs.stackShortcut
         }.combineLatest(store.$recordingShortcut.removeDuplicates())
             .sink { [weak self] preferences, recording in
                 if recording {
                     self?.hotKey = nil
                     self?.previousHotKey = nil
+                    self?.stackHotKey = nil
                 } else {
                     self?.registerShortcuts(preferences)
                 }
             }.store(in: &observers)
-        store.$paused.combineLatest(store.$preferences.map(\.shelfShortcut).removeDuplicates())
-            .sink { [weak self] paused, shortcut in
-                let label = paused ? "Fold · Capture paused" : "Fold · Clipboard history"
-                self?.status.button?.image = NSImage(systemSymbolName: paused ? "pause.circle.fill" : "square.stack.3d.up", accessibilityDescription: label)
+        store.$paused
+            .combineLatest(store.$preferences.map(\.shelfShortcut).removeDuplicates(), store.$pasteStack.removeDuplicates())
+            .sink { [weak self] paused, shortcut, stack in
+                let label: String
+                let symbol: String
+                let title: String
+                if paused {
+                    label = "Fold · Capture paused"
+                    symbol = "pause.circle.fill"
+                    title = ""
+                } else if stack.isActive {
+                    label = stack.count > 0 ? "Fold · Paste Stack (\(stack.count))" : "Fold · Recording Paste Stack"
+                    symbol = "square.stack.3d.down.right.fill"
+                    title = stack.count > 0 ? " \(stack.count)" : ""
+                } else {
+                    label = "Fold · Clipboard history"
+                    symbol = "square.stack.3d.up"
+                    title = ""
+                }
+                self?.status.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+                self?.status.button?.title = title
                 self?.status.button?.toolTip = "\(label) (\(shortcut.label))"
+            }.store(in: &observers)
+        store.$pasteStack.removeDuplicates()
+            .combineLatest(store.$history)
+            .sink { [weak self] _, _ in
+                guard let self else { return }
+                self.stackPanel.sync(
+                    store: self.store,
+                    canPaste: { [weak self] in self?.canPasteFromStack ?? false },
+                    pasteEntry: { [weak self] entry, plain in self?.pasteStackEntry(entry, plainText: plain) },
+                    pasteNext: { [weak self] plain in self?.pasteNextFromStack(plainText: plain) }
+                )
             }.store(in: &observers)
         store.$expanded.combineLatest(store.$preferences.map(\.compact).removeDuplicates())
             .sink { [weak self] expanded, compact in
@@ -119,12 +153,17 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
     private func registerShortcuts(_ preferences: ShelfPreferences) {
         hotKey = nil
         previousHotKey = nil
+        stackHotKey = nil
         hotKey = HotKey(identifier: 1) { [weak self] in self?.toggle() }
         store.shortcutAvailable = hotKey?.register(preferences.shelfShortcut) == true
         if let previous = preferences.previousShortcut {
             previousHotKey = HotKey(identifier: 2) { [weak self] in self?.pastePrevious() }
             store.previousShortcutAvailable = previousHotKey?.register(previous) == true
         } else { store.previousShortcutAvailable = true }
+        if let stack = preferences.stackShortcut {
+            stackHotKey = HotKey(identifier: 3) { [weak self] in self?.handleStackShortcut() }
+            store.stackShortcutAvailable = stackHotKey?.register(stack) == true
+        } else { store.stackShortcutAvailable = true }
     }
 
     @objc private func screenLocked() {
@@ -171,8 +210,19 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
             menu.autoenablesItems = false
-            var items = [("Open Fold", #selector(show)), ("Settings…", #selector(openSettings)),
-                         ("Check for Updates…", #selector(checkForUpdates)), ("Lock Private Clips", #selector(lockNow))]
+            var items: [(String, Selector)] = [
+                ("Open Fold", #selector(show)),
+                ("Settings…", #selector(openSettings)),
+                ("Check for Updates…", #selector(checkForUpdates)),
+                ("Lock Private Clips", #selector(lockNow))
+            ]
+            if store.pasteStack.count > 0 {
+                items.append(("Paste Next (\(store.pasteStack.count))", #selector(pasteNextMenu)))
+            }
+            items.append((store.pasteStack.isRecording ? "Stop Recording Stack" : "Start Paste Stack", #selector(toggleStackMenu)))
+            if store.pasteStack.isActive {
+                items.append(("Clear Paste Stack", #selector(clearStackMenu)))
+            }
             if !store.paused { items.append(("Pause for 15 Minutes", #selector(timedPause))) }
             items.append((store.paused ? "Resume Capture" : "Pause Capture", #selector(pauseCapture)))
             items.append(("Quit Fold", #selector(quit)))
@@ -203,6 +253,9 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
     @objc private func pauseCapture() { store.paused.toggle() }
     @objc private func timedPause() { store.pause(for: 15 * 60) }
     @objc private func lockNow() { store.lockPrivateClips() }
+    @objc private func toggleStackMenu() { _ = store.toggleStackRecording() }
+    @objc private func pasteNextMenu() { pasteNextFromStack(plainText: false) }
+    @objc private func clearStackMenu() { store.clearStack() }
     @objc private func quit() { NSApp.terminate(nil) }
 
     private func toggle() {
@@ -280,6 +333,20 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
 
     private var canPaste: Bool { allowsInsertion && target?.isTerminated == false && AXIsProcessTrusted() }
 
+    private var stackDestinationApp: NSRunningApplication? {
+        if let front = NSWorkspace.shared.frontmostApplication, front != .current, !front.isTerminated {
+            return front
+        }
+        if panel?.isVisible == true, let target, !target.isTerminated {
+            return target
+        }
+        return nil
+    }
+
+    private var canPasteFromStack: Bool {
+        allowsInsertion && stackDestinationApp != nil && AXIsProcessTrusted()
+    }
+
     private func authorizeFile(_ url: URL) -> URL? {
         let picker = NSOpenPanel()
         picker.title = "Allow Fold to Copy This Item"
@@ -311,6 +378,78 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         }
         target = app
         use(previous, previous: true)
+    }
+
+    private func handleStackShortcut() {
+        guard !choosingFile, !store.authenticating else { return }
+        store.capture()
+        if store.nextStackEntry != nil {
+            pasteNextFromStack(plainText: false)
+        } else if store.pasteStack.isRecording {
+            store.stopStackRecording()
+            feedback.show("Paste Stack stopped")
+        } else if store.startStackRecording() {
+            feedback.show("Paste Stack recording")
+        } else {
+            feedback.show("Resume capture to record a Paste Stack.")
+        }
+    }
+
+    private func pasteNextFromStack(plainText: Bool) {
+        guard !choosingFile, !store.authenticating else { return }
+        store.capture()
+        guard let next = store.nextStackEntry else { return }
+        pasteStackEntry(next.entry, plainText: plainText)
+    }
+
+    private func pasteStackEntry(_ entry: PasteStackEntry, plainText: Bool) {
+        guard !store.authenticating, !choosingFile else { return }
+        guard let clip = store.history.clips.first(where: { $0.id == entry.clipID }) else {
+            store.removeFromStack(entryID: entry.id)
+            return
+        }
+        let destination = allowsInsertion && AXIsProcessTrusted() ? stackDestinationApp : nil
+        let revision = store.currentRevision
+        let request = UUID()
+        actionID = request
+        store.conceal()
+        Task { @MainActor in
+            var grant: PrivateGrant?
+            if clip.isPrivate {
+                let reason = destination == nil
+                    ? "Copy a private clip from Paste Stack."
+                    : "Paste a private clip from Paste Stack into \(destination?.localizedName ?? "the active app")."
+                grant = await store.authorize(clip, reason: reason)
+                guard grant != nil else { return }
+            }
+            guard actionID == request, store.pasteStack.entries.contains(where: { $0.id == entry.id }) else { return }
+            guard revision == store.currentRevision else {
+                feedback.show("Clipboard changed. Try again.")
+                return
+            }
+            if let destination, let front = NSWorkspace.shared.frontmostApplication, front != .current, front != destination {
+                feedback.show("The active app changed. Try again.")
+                return
+            }
+            guard store.restore(clip, grant: grant, plainText: plainText, authorizeFile: authorizeFile) else {
+                feedback.show("Couldn’t restore the queued clip.")
+                return
+            }
+            store.consumeStackEntry(entryID: entry.id)
+            let remaining = store.pasteStack.count
+            if panel.isVisible && destination != nil {
+                target = destination
+                hide()
+            }
+            if let destination {
+                pasteWhenActive(destination, revision: store.currentRevision, attempts: 12)
+                if remaining == 0 {
+                    feedback.show("Paste Stack complete")
+                }
+            } else {
+                feedback.show(remaining == 0 ? "Copied · Paste Stack complete" : "Copied · \(remaining) left")
+            }
+        }
     }
 
     private func use(_ clip: Clip, copyOnly: Bool = false, plainText: Bool = false, previous: Bool = false) {
@@ -420,6 +559,8 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
             if let clip = store.selected { use(clip, plainText: true) }
         case .actions:
             if store.selected != nil { store.actionMenuOpen = true }
+        case .enqueueStack:
+            if let clip = store.selected { store.enqueueInStack(clip) }
         case .undo:
             store.undoDelete()
         case .focusSearch:

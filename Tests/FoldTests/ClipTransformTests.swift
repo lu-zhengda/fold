@@ -166,6 +166,98 @@ final class ClipTransformTests: XCTestCase {
     }
 
     @MainActor
+    func testRowActionMenuAnchorHitTestingAndLazyBuild() throws {
+        let app = NSApplication.shared
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        store.destinationName = "Notes"
+        let link = try fixture.copy("https://example.com/guide?utm_source=mail&id=7")
+        let json = try fixture.copy(#"{"b":2,"a":1}"#)
+
+        let frames = FrameStore()
+        let size = CGSize(width: Metrics.panelWidth, height: Metrics.panelHeight)
+        let shelf = HistorySplitView(store: store, canPaste: { true }, frameStore: frames)
+        let window = NSWindow(
+            contentRect: NSRect(origin: CGPoint(x: -10_000, y: -10_000), size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        let host = NSHostingView(rootView: shelf.frame(width: size.width, height: size.height))
+        host.frame = NSRect(origin: .zero, size: size)
+        window.contentView = host
+        defer { window.close() }
+        window.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        window.layoutIfNeeded()
+
+        XCTAssertNil(store.transformCache)
+
+        let linkFrame = try XCTUnwrap(frames.frames["row.\(link.id.uuidString)"])
+        let jsonFrame = try XCTUnwrap(frames.frames["row.\(json.id.uuidString)"])
+
+        func windowPoint(for frame: CGRect) -> NSPoint {
+            NSPoint(x: frame.midX, y: size.height - frame.midY)
+        }
+
+        func superviewPoint(for frame: CGRect) -> NSPoint {
+            let local = NSPoint(x: frame.midX, y: host.isFlipped ? frame.midY : size.height - frame.midY)
+            return host.convert(local, to: host.superview)
+        }
+
+        func setCurrentEvent(_ type: NSEvent.EventType, at point: NSPoint, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: type,
+                location: point,
+                modifierFlags: modifiers,
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 1,
+                pressure: 1
+            ))
+            app.postEvent(event, atStart: true)
+            return try XCTUnwrap(app.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true))
+        }
+
+        _ = try setCurrentEvent(.leftMouseDown, at: windowPoint(for: linkFrame))
+        let plainHit = host.hitTest(superviewPoint(for: linkFrame))
+        XCTAssertNotNil(plainHit)
+        XCTAssertFalse(plainHit is ActionMenuAnchor.Anchor)
+        XCTAssertNil(store.transformCache)
+
+        let rightEvent = try setCurrentEvent(.rightMouseDown, at: windowPoint(for: linkFrame))
+        let linkAnchor = try XCTUnwrap(host.hitTest(superviewPoint(for: linkFrame)) as? ActionMenuAnchor.Anchor)
+        XCTAssertNil(store.transformCache)
+        let linkMenu = try XCTUnwrap(linkAnchor.menu(for: rightEvent))
+        XCTAssertEqual(store.transformCache?.storageID, link.storageID)
+        let linkTitles = linkMenu.items.map(\.title)
+        XCTAssertTrue(linkTitles.contains("Paste into Notes"))
+        XCTAssertTrue(linkTitles.contains("Open Link"))
+        XCTAssertTrue(linkTitles.contains("Paste Clean Link"))
+        XCTAssertTrue(linkTitles.contains("Paste as Markdown Link"))
+
+        let controlEvent = try setCurrentEvent(.leftMouseDown, at: windowPoint(for: jsonFrame), modifiers: [.control])
+        let jsonAnchor = try XCTUnwrap(host.hitTest(superviewPoint(for: jsonFrame)) as? ActionMenuAnchor.Anchor)
+        XCTAssertEqual(store.transformCache?.storageID, link.storageID)
+        let jsonMenu = try XCTUnwrap(jsonAnchor.menu(for: controlEvent))
+        XCTAssertEqual(store.transformCache?.storageID, json.storageID)
+        let transformItem = try XCTUnwrap(jsonMenu.items.first { $0.title == "Transform" })
+        let transformTitles = transformItem.submenu?.items.map(\.title) ?? []
+        XCTAssertTrue(transformTitles.contains("Format JSON"))
+        XCTAssertTrue(transformTitles.contains("Minify JSON"))
+
+        _ = try setCurrentEvent(.leftMouseDown, at: windowPoint(for: jsonFrame))
+        let plainAfterHit = host.hitTest(superviewPoint(for: jsonFrame))
+        XCTAssertNotNil(plainAfterHit)
+        XCTAssertFalse(plainAfterHit is ActionMenuAnchor.Anchor)
+    }
+
+    @MainActor
     func testPrivateVerificationCodeRestoreRequiresAuthConcealsAndPreservesOriginal() async throws {
         let fixture = try SampleShelf()
         defer { fixture.finish() }

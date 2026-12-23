@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum PasteStackChrome {
-    static let width: CGFloat = 276
+    static let width: CGFloat = 308
     static let headerHeight: CGFloat = 42
     static let emptyBodyHeight: CGFloat = 48
     static let rowHeight: CGFloat = 34
@@ -26,6 +26,7 @@ struct PasteStackView: View {
     var pasteEntry: (PasteStackEntry, Bool) -> Void = { _, _ in }
     var pasteNext: (Bool) -> Void = { _ in }
     var interactive = true
+    var solid = false
     var frameStore: FrameStore? = nil
     @Environment(\.colorScheme) private var scheme
     @State private var hoveredID: UUID?
@@ -53,7 +54,7 @@ struct PasteStackView: View {
         .coordinateSpace(name: "stack-canvas")
         .onPreferenceChange(FramePreference.self) { frameStore?.merge($0) }
         .onChange(of: items.map(\.id)) { _, _ in hoveredID = nil }
-        .panelGlass()
+        .panelGlass(solid: solid)
         .mask(RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
         .background { if interactive { PanelCorners() } }
         .accessibilityElement(children: .contain)
@@ -70,6 +71,7 @@ struct PasteStackView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.primary)
                 .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .reportFrame("stack.title", space: "stack-canvas")
             if !items.isEmpty {
                 Text("\(items.count)")

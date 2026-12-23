@@ -175,6 +175,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        stackPanel.hide()
         store.lockPrivateClips()
     }
 

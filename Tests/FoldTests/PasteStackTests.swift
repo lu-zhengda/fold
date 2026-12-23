@@ -182,8 +182,14 @@ final class PasteStackTests: XCTestCase {
         XCTAssertTrue(store.stackEntries.isEmpty)
 
         store.preferences.includePrivate = false
-        _ = try fixture.copy("Password skipped", concealed: true)
+        fixture.board.clearContents()
+        let skipped = NSPasteboardItem()
+        skipped.setString("Password skipped", forType: .string)
+        skipped.setData(Data(), forType: Clipboard.concealedType)
+        XCTAssertTrue(fixture.board.writeObjects([skipped]))
+        store.capture(source: nil)
         XCTAssertTrue(store.stackEntries.isEmpty)
+        XCTAssertTrue(store.history.clips.isEmpty)
 
         store.preferences.includePrivate = true
         let secret = try fixture.copy("TopSecret123!", concealed: true)
@@ -218,6 +224,123 @@ final class PasteStackTests: XCTestCase {
         store.enqueueInStack(pinned)
         store.clearUnpinned(ClearScope(store.history))
         XCTAssertEqual(store.stackEntries.map(\.clip.id), [pinned.id])
+    }
+
+    func testQuitMidwayPreservesEncryptedHistoryClearsPrivateClipboardAndStartsClean() async throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        XCTAssertTrue(store.startStackRecording())
+        let secret = try fixture.copy("MidwaySecret99!", concealed: true)
+        let second = try fixture.copy("Second queued field")
+        let third = try fixture.copy("Third queued field")
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [secret.id, second.id, third.id])
+
+        let grant = await store.authorize(secret, reason: "Midway paste")
+        XCTAssertTrue(store.restore(secret, grant: grant, authorizeFile: { _ in nil }))
+        store.consumeStackEntry(entryID: try XCTUnwrap(store.nextStackEntry?.id))
+        XCTAssertEqual(fixture.board.string(forType: .string), "MidwaySecret99!")
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [second.id, third.id])
+
+        store.lockPrivateClips()
+        XCTAssertNil(fixture.board.string(forType: .string), "quitting clears a restored private clipboard")
+
+        let reopenedLibrary = try Library(folder: fixture.folder)
+        let relaunched = ShelfStore(library: reopenedLibrary, pasteboard: fixture.board, defaults: fixture.defaults)
+        XCTAssertFalse(relaunched.pasteStack.isActive)
+        XCTAssertFalse(relaunched.pasteStack.isRecording)
+        XCTAssertTrue(relaunched.stackEntries.isEmpty)
+        XCTAssertEqual(Set(relaunched.history.clips.map(\.id)), Set([secret.id, second.id, third.id]))
+    }
+
+    func testEmptyRevisionAndDelayedPublishDoNotEnqueueBogusStackEntries() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        XCTAssertTrue(store.startStackRecording())
+
+        fixture.board.clearContents()
+        store.capture(source: nil)
+        XCTAssertTrue(store.stackEntries.isEmpty)
+
+        let first = try fixture.copy("Alpha")
+        fixture.board.clearContents()
+        store.capture(source: nil)
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [first.id])
+
+        let second = try fixture.copy("Beta")
+        let duplicate = try fixture.copy("Alpha")
+        XCTAssertEqual(first.id, duplicate.id)
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [first.id, second.id, first.id])
+    }
+
+    func testLiveFloatingPanelNonActivatingMultiFieldSequentialPasteAndDismissal() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let controller = PasteStackPanelController()
+        defer { controller.hide() }
+
+        func syncPanel() {
+            controller.sync(
+                store: store,
+                canPaste: { true },
+                pasteEntry: { _, _ in },
+                pasteNext: { _ in }
+            )
+        }
+
+        let destinationWindow = NSWindow(
+            contentRect: NSRect(x: -18_000, y: -18_000, width: 320, height: 180),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        destinationWindow.isReleasedWhenClosed = false
+        let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+        destinationWindow.contentView = editor
+        defer { destinationWindow.close() }
+
+        XCTAssertFalse(controller.isVisible)
+        XCTAssertTrue(store.startStackRecording())
+        syncPanel()
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertFalse(controller.panelCanBecomeKey, "floating Paste Stack panel must stay non-activating")
+
+        let fields = [
+            "Ada Lovelace",
+            "ada@example.org",
+            "Order #48219",
+            "https://example.com/invoice/48219"
+        ]
+        for field in fields {
+            _ = try fixture.copy(field)
+            syncPanel()
+        }
+        XCTAssertEqual(store.stackEntries.count, 4)
+        let topAnchor = try XCTUnwrap(controller.panelFrame?.maxY)
+
+        var pastedFields: [String] = []
+        for expected in fields {
+            let next = try XCTUnwrap(store.nextStackEntry)
+            XCTAssertTrue(store.restore(next.clip, authorizeFile: { _ in nil }))
+            store.consumeStackEntry(entryID: next.id)
+            syncPanel()
+            let pasted = try XCTUnwrap(fixture.board.string(forType: .string))
+            editor.insertText(pasted + "\n", replacementRange: NSRange(location: editor.string.utf16.count, length: 0))
+            pastedFields.append(pasted)
+            if !store.stackEntries.isEmpty {
+                XCTAssertTrue(controller.isVisible)
+                let currentTop = try XCTUnwrap(controller.panelFrame?.maxY)
+                XCTAssertEqual(currentTop, topAnchor, accuracy: 2, "floating header top edge stays anchored while items pop")
+            }
+            XCTAssertEqual(pasted, expected)
+        }
+
+        XCTAssertEqual(pastedFields, fields)
+        XCTAssertEqual(editor.string, fields.joined(separator: "\n") + "\n")
+        XCTAssertFalse(controller.isVisible, "floating panel hides automatically once the final queued clip is delivered")
+        XCTAssertFalse(store.pasteStack.isRecording)
     }
 
     func testShelfShortcutCommandSQueuesSelectedClipAndGuardsEditing() {
@@ -273,7 +396,7 @@ final class PasteStackTests: XCTestCase {
             let emptyFrames = FrameStore()
             let emptySize = CGSize(width: PasteStackChrome.width + 24, height: PasteStackChrome.panelHeight(entryCount: 0) + 24)
             let emptyShot = try renderPNG(
-                PasteStackView(store: store, canPaste: { true }, frameStore: emptyFrames)
+                PasteStackView(store: store, canPaste: { true }, solid: true, frameStore: emptyFrames)
                     .padding(12)
                     .background(scheme == .dark ? Color(red: 0.12, green: 0.14, blue: 0.18) : Color(red: 0.895, green: 0.91, blue: 0.935)),
                 size: emptySize,
@@ -295,7 +418,7 @@ final class PasteStackTests: XCTestCase {
             let stackHeight = PasteStackChrome.panelHeight(entryCount: store.stackEntries.count)
             let stackSize = CGSize(width: PasteStackChrome.width + 24, height: stackHeight + 24)
             let stackShot = try renderPNG(
-                PasteStackView(store: store, canPaste: { true }, frameStore: stackFrames)
+                PasteStackView(store: store, canPaste: { true }, solid: true, frameStore: stackFrames)
                     .padding(12)
                     .background(scheme == .dark ? Color(red: 0.12, green: 0.14, blue: 0.18) : Color(red: 0.895, green: 0.91, blue: 0.935)),
                 size: stackSize,
@@ -305,7 +428,8 @@ final class PasteStackTests: XCTestCase {
             let paste = try XCTUnwrap(stackFrames.frames["stack.paste"], "\(scheme)")
             let list = try XCTUnwrap(stackFrames.frames["stack.list"], "\(scheme)")
             let order = try XCTUnwrap(stackFrames.frames["stack.order"], "\(scheme)")
-            XCTAssertGreaterThan(title.width, 50, "\(scheme)")
+            let expectedTitleWidth = ShelfLabel.measure("Paste Stack", font: ShelfLabel.uiFont(size: 13, emphasized: true))
+            XCTAssertGreaterThanOrEqual(title.width, expectedTitleWidth, "Paste Stack title must not truncate (\(scheme))")
             XCTAssertLessThanOrEqual(paste.maxX, PasteStackChrome.width - 8, "\(scheme)")
             XCTAssertGreaterThan(list.height, 100, "\(scheme)")
             XCTAssertGreaterThan(order.width, 32, "\(scheme)")
@@ -324,7 +448,9 @@ final class PasteStackTests: XCTestCase {
             let search = try XCTUnwrap(shelfFrames.frames["search"], "\(scheme)")
             XCTAssertGreaterThanOrEqual(search.width, 130, "\(scheme)")
             XCTAssertLessThan(stackButton.maxX, shelfSize.width, "\(scheme)")
-            try shelfShot.write(to: folder.appendingPathComponent("shelf-with-stack-\(tag).png"))
+            if scheme == .light {
+                try shelfShot.write(to: folder.appendingPathComponent("shelf-with-stack-\(tag).png"))
+            }
         }
     }
 
@@ -338,22 +464,53 @@ final class PasteStackTests: XCTestCase {
             defer: false
         )
         window.isReleasedWhenClosed = false
+        window.ignoresMouseEvents = true
         window.appearance = appearance
         window.backgroundColor = .clear
         window.isOpaque = false
-        let controller = NSHostingController(rootView: view.environment(\.colorScheme, scheme))
+        let controller = NSHostingController(rootView: view
+            .environment(\.colorScheme, scheme)
+            .frame(width: size.width, height: size.height, alignment: .topLeading))
         controller.sizingOptions = []
         controller.view.frame = NSRect(origin: .zero, size: size)
+        controller.view.appearance = appearance
         window.contentViewController = controller
-        window.setFrame(NSRect(x: -4_000, y: -4_000, width: size.width, height: size.height), display: true)
-        window.orderFrontRegardless()
-        defer { window.close() }
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        defer {
+            window.contentViewController = nil
+            window.close()
+        }
+        PanelSurface.prepare(window)
         controller.view.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+        PanelSurface.prepare(window)
         controller.view.layoutSubtreeIfNeeded()
-        let root = try XCTUnwrap(window.contentView)
-        let rep = try XCTUnwrap(root.bitmapImageRepForCachingDisplay(in: root.bounds))
-        root.cacheDisplay(in: root.bounds, to: rep)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.06))
+        let bounds = controller.view.bounds
+        let scale: CGFloat = 2
+        controller.view.wantsLayer = true
+        controller.view.layer?.contentsScale = scale
+        window.display()
+        controller.view.display(bounds)
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: max(Int((bounds.width * scale).rounded()), 1),
+            pixelsHigh: max(Int((bounds.height * scale).rounded()), 1),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        rep.size = bounds.size
+        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        context.cgContext.scaleBy(x: scale, y: scale)
+        controller.view.cacheDisplay(in: bounds, to: rep)
         return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
     }
 }

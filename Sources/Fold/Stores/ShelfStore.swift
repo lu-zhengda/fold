@@ -97,10 +97,10 @@ final class ShelfStore: ObservableObject {
         self.pasteboard = pasteboard
         lastChange = pasteboard.changeCount
         preferences = ShelfPreferences.load(from: defaults)
-        pasteStack.order = preferences.stackOrder
         hasCaptured = defaults.bool(forKey: "hasCaptured")
         paused = defaults.bool(forKey: "capturePaused")
         resumeDate = defaults.object(forKey: "resumeDate") as? Date
+        pasteStack.order = preferences.stackOrder
     }
 
     convenience init(library: Library, pasteboard: NSPasteboard = .general, defaults: UserDefaults = .standard, session: PrivateSession? = nil) {

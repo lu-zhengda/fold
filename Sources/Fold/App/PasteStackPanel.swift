@@ -12,6 +12,10 @@ final class PasteStackPanelController {
     private var panel: FloatingStackPanel?
     private var hasPositioned = false
 
+    var isVisible: Bool { panel?.isVisible == true }
+    var panelCanBecomeKey: Bool { panel?.canBecomeKey == true }
+    var panelFrame: NSRect? { panel?.frame }
+
     func sync(
         store: ShelfStore,
         canPaste: @escaping () -> Bool,

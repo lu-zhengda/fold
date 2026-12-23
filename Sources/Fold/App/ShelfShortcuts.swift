@@ -56,7 +56,7 @@ enum ShelfShortcuts {
             case "k":
                 return keypress.previewOpen ? nil : .actions
             case "s":
-                return keypress.editing || keypress.previewOpen ? nil : .enqueueStack
+                return keypress.previewOpen ? nil : .enqueueStack
             case "z":
                 return keypress.editing || keypress.previewOpen ? nil : .undo
             case "1", "2", "3", "4", "5", "6", "7", "8", "9":

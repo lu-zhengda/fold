@@ -53,6 +53,7 @@ struct HistorySplitView: View {
     var canPaste: () -> Bool = { false }
     var interactive = true
     var showsCardFill = true
+    var solid = false
     var frameStore: FrameStore? = nil
     var panelDismissal: PanelDismissal? = nil
     @Environment(\.colorScheme) private var scheme
@@ -136,7 +137,7 @@ struct HistorySplitView: View {
             guard hoverRequest.token > 0, let clipID = hoverRequest.clipID else { return }
             showHover(clipID)
         }
-        .panelGlass()
+        .panelGlass(solid: solid)
         .mask(RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
         .background { if interactive { PanelCorners() } }
         .background {
@@ -296,7 +297,7 @@ struct HistorySplitView: View {
             Button(store.pasteStack.isRecording ? "Stop Recording" : "Record Copies") {
                 _ = store.toggleStackRecording()
             }
-            Button(store.pasteStack.order == .fifo ? "Switch to LIFO" : "Switch to FIFO") {
+            Button("Switch to \(store.pasteStack.order.toggled.title)") {
                 store.toggleStackOrder()
             }
             if store.pasteStack.isActive {

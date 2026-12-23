@@ -211,13 +211,14 @@ struct CardIcon: View {
 
 struct PasteButton: View {
     var title: String
+    var returnKey = true
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Image(systemName: "return").font(.system(size: 11, weight: .semibold))
+                if returnKey { Image(systemName: "return").font(.system(size: 11, weight: .semibold)) }
             }
             .foregroundStyle(Color.white)
             .padding(.horizontal, 14)

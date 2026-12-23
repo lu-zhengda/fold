@@ -22,11 +22,11 @@ final class PasteStackPanelController {
         pasteEntry: @escaping (PasteStackEntry, Bool) -> Void,
         pasteNext: @escaping (Bool) -> Void
     ) {
-        guard store.pasteStack.isActive else {
+        guard store.pasteStack.isActive || store.stackNotice != nil else {
             hide()
             return
         }
-        let targetHeight = PasteStackChrome.panelHeight(entryCount: store.stackEntries.count)
+        let targetHeight = PasteStackChrome.panelHeight(entryCount: store.stackEntries.count, notice: store.stackNotice != nil)
         let targetWidth = PasteStackChrome.width
         let panel = ensurePanel(store: store, canPaste: canPaste, pasteEntry: pasteEntry, pasteNext: pasteNext)
         if !hasPositioned {
@@ -82,12 +82,15 @@ final class PasteStackPanelController {
         created.hidesOnDeactivate = false
         created.isReleasedWhenClosed = false
         created.isMovableByWindowBackground = true
-        created.contentView = NSHostingView(rootView: PasteStackView(
+        let host = NSHostingView(rootView: PasteStackView(
             store: store,
             canPaste: canPaste,
             pasteEntry: pasteEntry,
             pasteNext: pasteNext
         ))
+        /// The panel is sized from the store. Otherwise the rows still on screen keep it from shrinking.
+        host.sizingOptions = []
+        created.contentView = host
         panel = created
         return created
     }

@@ -6,22 +6,8 @@ enum PasteStackOrder: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .fifo: "FIFO"
-        case .lifo: "LIFO"
-        }
-    }
-
-    var accessibilityTitle: String {
-        switch self {
-        case .fifo: "First In, First Out"
-        case .lifo: "Last In, First Out"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .fifo: "arrow.down"
-        case .lifo: "arrow.up"
+        case .fifo: "Oldest First"
+        case .lifo: "Newest First"
         }
     }
 
@@ -49,6 +35,7 @@ struct PasteStack: Equatable {
     var entries: [PasteStackEntry] = []
 
     var isActive: Bool { isRecording || !entries.isEmpty }
+    var isFull: Bool { entries.count >= Self.maxEntries }
     var count: Int { entries.count }
 
     /// Entries ordered from next-to-paste (index 0) to last.
@@ -66,11 +53,10 @@ struct PasteStack: Equatable {
         return index + 1
     }
 
+    /// Refuses a new entry when full. Dropping an older one would lose it without a trace.
     @discardableResult
-    mutating func enqueue(_ clipID: UUID) -> PasteStackEntry {
-        if entries.count >= Self.maxEntries {
-            entries.removeFirst()
-        }
+    mutating func enqueue(_ clipID: UUID) -> PasteStackEntry? {
+        guard !isFull else { return nil }
         let entry = PasteStackEntry(clipID: clipID)
         entries.append(entry)
         return entry
@@ -110,10 +96,12 @@ struct PasteStack: Equatable {
         order = order.toggled
     }
 
-    mutating func prune(validClipIDs: Set<UUID>) {
-        guard !entries.isEmpty else { return }
+    /// Returns how many entries lost their clip.
+    mutating func prune(validClipIDs: Set<UUID>) -> Int {
+        guard entries.contains(where: { !validClipIDs.contains($0.clipID) }) else { return 0 }
+        let count = entries.count
         entries.removeAll { !validClipIDs.contains($0.clipID) }
-        if entries.isEmpty { isRecording = false }
+        return count - entries.count
     }
 
     mutating func clear() {

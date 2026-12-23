@@ -18,10 +18,10 @@ final class PasteStackTests: XCTestCase {
         stack.isRecording = true
         XCTAssertTrue(stack.isActive)
 
-        let e1 = stack.enqueue(a)
-        let e2 = stack.enqueue(b)
-        let e3 = stack.enqueue(c)
-        let e4 = stack.enqueue(a)
+        let e1 = try XCTUnwrap(stack.enqueue(a))
+        let e2 = try XCTUnwrap(stack.enqueue(b))
+        let e3 = try XCTUnwrap(stack.enqueue(c))
+        let e4 = try XCTUnwrap(stack.enqueue(a))
         XCTAssertEqual(stack.orderedEntries, [e1, e2, e3, e4])
         XCTAssertEqual(stack.nextEntry, e1)
         XCTAssertEqual(stack.nextPosition(of: a), 1)
@@ -56,21 +56,17 @@ final class PasteStackTests: XCTestCase {
         XCTAssertFalse(stack.isActive)
 
         stack.isRecording = true
-        let single = stack.enqueue(a)
+        let single = try XCTUnwrap(stack.enqueue(a))
         XCTAssertEqual(stack.remove(entryID: single.id), single)
         XCTAssertTrue(stack.isRecording, "removing a mistaken entry keeps recording active")
         stack.clear()
         XCTAssertFalse(stack.isRecording)
 
-        var ids: [UUID] = []
-        for _ in 0..<(PasteStack.maxEntries + 5) {
-            let id = UUID()
-            ids.append(id)
-            stack.enqueue(id)
-        }
-        XCTAssertEqual(stack.count, PasteStack.maxEntries)
-        XCTAssertEqual(stack.entries.first?.clipID, ids[5])
-        XCTAssertEqual(stack.entries.last?.clipID, ids.last)
+        let ids = (0..<PasteStack.maxEntries).map { _ in UUID() }
+        for id in ids { XCTAssertNotNil(stack.enqueue(id)) }
+        XCTAssertNil(stack.enqueue(UUID()), "a full stack refuses new entries")
+        XCTAssertEqual(stack.entries.map(\.clipID), ids)
+        XCTAssertEqual(PasteStackOrder.allCases.map(\.title), ["Oldest First", "Newest First"])
     }
 
     func testPreferencesDecodeLegacyPlistAndPersistStackShortcutRemoval() throws {
@@ -502,7 +498,7 @@ final class PasteStackTests: XCTestCase {
         XCTAssertFalse(store.pasteStack.isRecording)
     }
 
-    func testShelfShortcutCommandSQueuesSelectedClipAndGuardsEditing() {
+    func testShelfShortcutCommandSQueuesSelectedClipAlsoWhileSearching() {
         func match(_ key: String, editing: Bool = false, previewOpen: Bool = false) -> ShelfShortcut? {
             ShelfShortcuts.match(ShelfKeypress(
                 keyCode: UInt16(kVK_ANSI_S),
@@ -515,7 +511,7 @@ final class PasteStackTests: XCTestCase {
             ))
         }
         XCTAssertEqual(match("s"), .enqueueStack)
-        XCTAssertNil(match("s", editing: true))
+        XCTAssertEqual(match("s", editing: true), .enqueueStack)
         XCTAssertNil(match("s", previewOpen: true))
         XCTAssertFalse(ShelfShortcuts.repeats(.enqueueStack))
     }
@@ -563,7 +559,7 @@ final class PasteStackTests: XCTestCase {
             )
             XCTAssertNotNil(emptyFrames.frames["stack.empty"], "\(scheme)")
             XCTAssertNotNil(emptyFrames.frames["stack.title"], "\(scheme)")
-            try emptyShot.write(to: folder.appendingPathComponent("paste-stack-recording-\(tag).png"))
+            try emptyShot.write(to: folder.appendingPathComponent("paste-stack-empty-\(tag).png"))
         }
 
         store.enqueueInStack(text)
@@ -592,13 +588,13 @@ final class PasteStackTests: XCTestCase {
             XCTAssertLessThanOrEqual(paste.maxX, PasteStackChrome.width - 8, "\(scheme)")
             XCTAssertGreaterThan(list.height, 100, "\(scheme)")
             XCTAssertGreaterThan(order.width, 32, "\(scheme)")
-            try stackShot.write(to: folder.appendingPathComponent("paste-stack-\(tag).png"))
+            try stackShot.write(to: folder.appendingPathComponent("paste-stack-recording-\(tag).png"))
 
             let shelfFrames = FrameStore()
             store.selection = text.id
             let shelfSize = CGSize(width: Metrics.panelWidth, height: Metrics.panelHeight)
             let shelfShot = try renderPNG(
-                HistorySplitView(store: store, canPaste: { true }, frameStore: shelfFrames)
+                HistorySplitView(store: store, canPaste: { true }, solid: true, frameStore: shelfFrames)
                     .background(scheme == .dark ? Color(red: 0.12, green: 0.14, blue: 0.18) : Color(red: 0.895, green: 0.91, blue: 0.935)),
                 size: shelfSize,
                 scheme: scheme
@@ -607,9 +603,26 @@ final class PasteStackTests: XCTestCase {
             let search = try XCTUnwrap(shelfFrames.frames["search"], "\(scheme)")
             XCTAssertGreaterThanOrEqual(search.width, 130, "\(scheme)")
             XCTAssertLessThan(stackButton.maxX, shelfSize.width, "\(scheme)")
-            if scheme == .light {
-                try shelfShot.write(to: folder.appendingPathComponent("shelf-with-stack-\(tag).png"))
-            }
+            try shelfShot.write(to: folder.appendingPathComponent("shelf-with-stack-\(tag).png"))
+        }
+
+        store.consumeStackEntry(entryID: try XCTUnwrap(store.nextStackEntry).id)
+        try renderPanel(store, name: "paste-stack-pasting", to: folder)
+        while store.enqueueInStack(link) != nil {}
+        try renderPanel(store, name: "paste-stack-message", to: folder)
+    }
+
+    private func renderPanel(_ store: ShelfStore, name: String, to folder: URL) throws {
+        let height = PasteStackChrome.panelHeight(entryCount: store.stackEntries.count, notice: store.stackNotice != nil)
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let shot = try renderPNG(
+                PasteStackView(store: store, canPaste: { true }, solid: true)
+                    .padding(12)
+                    .background(scheme == .dark ? Color(red: 0.12, green: 0.14, blue: 0.18) : Color(red: 0.895, green: 0.91, blue: 0.935)),
+                size: CGSize(width: PasteStackChrome.width + 24, height: height + 24),
+                scheme: scheme
+            )
+            try shot.write(to: folder.appendingPathComponent("\(name)-\(scheme == .dark ? "dark" : "light").png"))
         }
     }
 

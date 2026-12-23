@@ -2,18 +2,20 @@ import AppKit
 import SwiftUI
 
 enum PasteStackChrome {
-    static let width: CGFloat = 308
+    static let width: CGFloat = 332
     static let headerHeight: CGFloat = 42
     static let emptyBodyHeight: CGFloat = 48
     static let rowHeight: CGFloat = 34
     static let rowSpacing: CGFloat = 2
     static let footerHeight: CGFloat = 44
     static let maxListHeight: CGFloat = 224
+    static let noticeHeight: CGFloat = 28
 
-    static func panelHeight(entryCount: Int) -> CGFloat {
+    static func panelHeight(entryCount: Int, notice: Bool = false) -> CGFloat {
         guard entryCount > 0 else {
             return headerHeight + emptyBodyHeight + 12
         }
+        let headerHeight = headerHeight + (notice ? noticeHeight : 0)
         let rows = CGFloat(entryCount) * rowHeight + CGFloat(max(entryCount - 1, 0)) * rowSpacing + 8
         let list = min(maxListHeight, rows)
         return headerHeight + list + footerHeight + 4
@@ -39,8 +41,13 @@ struct PasteStackView: View {
             header
                 .frame(height: PasteStackChrome.headerHeight)
                 .padding(.horizontal, 12)
+            if let notice = store.stackNotice, !items.isEmpty {
+                message(notice, symbol: "exclamationmark.circle", ink: StatusInk.attention(scheme))
+                    .frame(height: PasteStackChrome.noticeHeight)
+                    .padding(.horizontal, 12)
+            }
             if items.isEmpty {
-                emptyRecordingBody
+                emptyBody
                     .padding([.horizontal, .bottom], 10)
             } else {
                 queueList
@@ -101,21 +108,16 @@ struct PasteStackView: View {
                 guard interactive else { return }
                 store.toggleStackOrder()
             } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: store.pasteStack.order.symbol)
-                        .font(.system(size: 10, weight: .semibold))
-                    Text(store.pasteStack.order.title)
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                .foregroundStyle(GlassInk.readable)
-                .padding(.horizontal, 7)
-                .frame(height: 22)
-                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                Text(store.pasteStack.order.title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(GlassInk.readable)
+                    .padding(.horizontal, 7)
+                    .frame(height: 22)
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(store.pasteStack.order.accessibilityTitle)
             .reportFrame("stack.order", space: "stack-canvas")
 
             Button {
@@ -133,17 +135,27 @@ struct PasteStackView: View {
         }
     }
 
-    private var emptyRecordingBody: some View {
+    private func message(_ text: String, symbol: String, ink: some ShapeStyle) -> some View {
         HStack(spacing: Metrics.labelGap) {
-            Image(systemName: "doc.on.clipboard")
+            Image(systemName: symbol)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(GlassInk.readable)
+                .foregroundStyle(ink)
                 .accessibilityHidden(true)
-            Text("Copy to queue")
+            Text(text)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(GlassInk.readable)
                 .lineLimit(1)
             Spacer(minLength: 0)
+        }
+    }
+
+    private var emptyBody: some View {
+        Group {
+            if let notice = store.stackNotice {
+                message(notice, symbol: "exclamationmark.circle", ink: StatusInk.attention(scheme))
+            } else {
+                message("Copy to queue", symbol: "doc.on.clipboard", ink: GlassInk.readable)
+            }
         }
         .padding(.horizontal, 12)
         .frame(height: PasteStackChrome.emptyBodyHeight)
@@ -209,7 +221,7 @@ struct PasteStackView: View {
                     .reportFrame("stack.shortcut", space: "stack-canvas")
             }
             Spacer(minLength: 4)
-            PasteButton(title: canInsert ? "Paste Next" : "Copy Next") {
+            PasteButton(title: canInsert ? "Paste Next" : "Copy Next", returnKey: false) {
                 guard interactive else { return }
                 pasteNext(false)
             }

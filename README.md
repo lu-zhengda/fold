@@ -36,7 +36,7 @@ Copy some text, a link, an image or a Finder item. If macOS asks, allow Fold to 
 | Action | Shortcut |
 | --- | --- |
 | Open or close the shelf | ⌃⌥V, configurable in General |
-| Start Paste Stack or paste the next queued clip | ⌃⌥⇧V, configurable in General |
+| Paste the next clip from Paste Stack | ⌃⌥⇧V, configurable in General |
 | Find a clip | Type anywhere in the list, or press ⌘F |
 | Copy or paste to the named app | Return or double-click |
 | Copy only | ⌘C with a clip selected |
@@ -57,7 +57,7 @@ Copy some text, a link, an image or a Finder item. If macOS asks, allow Fold to 
 
 **Paste Previous** is optional. Record a global shortcut in General to restore the item you just replaced. It follows Auto Paste and private authentication settings. If Fold cannot identify the previous copy, it opens the shelf. For any global shortcut, use Control, Option or Shift–Command with a letter or number.
 
-**Paste Stack** queues multiple copies and pastes them one by one in order (FIFO or LIFO). Press **Control–Option–Shift–V** (or toggle Paste Stack in the shelf or menu bar) to record new copies into a floating stack, or press **⌘S** on clips in the shelf to queue existing items. Press **Control–Option–Shift–V** again to paste each queued clip in sequence without reopening the shelf. Private clips stay masked in the stack and still require authentication when pasted.
+**Paste Stack** queues up to 50 clips and pastes them one by one, oldest or newest first. Click Paste Stack in the shelf, or right-click the menu bar icon and choose **Start Paste Stack**, then copy. **⌘S** adds the selected clip. Each press of **Control–Option–Shift–V** pastes one clip. Fold holds quick presses and waits half a second after each ⌘V, because an app never says when it has read the clipboard. An app that takes longer can paste the wrong clip. Private clips stay masked and still ask for authentication.
 
 ### Find and organize clips
 

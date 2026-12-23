@@ -82,11 +82,11 @@ struct PasteStack: Equatable {
         return entries.remove(at: index)
     }
 
-    /// Removes a pasted entry and ends recording once the final queued clip is delivered.
+    /// Removes a pasted entry and stops auto-recording so mid-sequence copies or cuts do not hijack remaining entries.
     @discardableResult
     mutating func consume(entryID: UUID) -> PasteStackEntry? {
         guard let removed = remove(entryID: entryID) else { return nil }
-        if entries.isEmpty { isRecording = false }
+        isRecording = false
         return removed
     }
 
@@ -113,6 +113,7 @@ struct PasteStack: Equatable {
     mutating func prune(validClipIDs: Set<UUID>) {
         guard !entries.isEmpty else { return }
         entries.removeAll { !validClipIDs.contains($0.clipID) }
+        if entries.isEmpty { isRecording = false }
     }
 
     mutating func clear() {

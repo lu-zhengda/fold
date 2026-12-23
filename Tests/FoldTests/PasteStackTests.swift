@@ -48,8 +48,8 @@ final class PasteStackTests: XCTestCase {
         XCTAssertTrue(stack.isRecording)
 
         XCTAssertEqual(stack.popNext(), e3)
+        XCTAssertFalse(stack.isRecording, "pasting disarms recording so mid-sequence copies or cuts do not hijack remaining entries")
         XCTAssertEqual(stack.popNext(), e1)
-        XCTAssertTrue(stack.isRecording)
         XCTAssertEqual(stack.popNext(), e2)
         XCTAssertTrue(stack.entries.isEmpty)
         XCTAssertFalse(stack.isRecording)
@@ -231,16 +231,18 @@ final class PasteStackTests: XCTestCase {
         defer { fixture.finish() }
         let store = fixture.store
         XCTAssertTrue(store.startStackRecording())
+        store.toggleStackOrder()
         let secret = try fixture.copy("MidwaySecret99!", concealed: true)
         let second = try fixture.copy("Second queued field")
         let third = try fixture.copy("Third queued field")
-        XCTAssertEqual(store.stackEntries.map(\.clip.id), [secret.id, second.id, third.id])
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [third.id, second.id, secret.id])
 
         let grant = await store.authorize(secret, reason: "Midway paste")
         XCTAssertTrue(store.restore(secret, grant: grant, authorizeFile: { _ in nil }))
-        store.consumeStackEntry(entryID: try XCTUnwrap(store.nextStackEntry?.id))
+        let secretEntry = try XCTUnwrap(store.stackEntries.last?.entry)
+        store.consumeStackEntry(entryID: secretEntry.id)
         XCTAssertEqual(fixture.board.string(forType: .string), "MidwaySecret99!")
-        XCTAssertEqual(store.stackEntries.map(\.clip.id), [second.id, third.id])
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [third.id, second.id])
 
         store.lockPrivateClips()
         XCTAssertNil(fixture.board.string(forType: .string), "quitting clears a restored private clipboard")
@@ -249,8 +251,165 @@ final class PasteStackTests: XCTestCase {
         let relaunched = ShelfStore(library: reopenedLibrary, pasteboard: fixture.board, defaults: fixture.defaults)
         XCTAssertFalse(relaunched.pasteStack.isActive)
         XCTAssertFalse(relaunched.pasteStack.isRecording)
+        XCTAssertEqual(relaunched.pasteStack.order, .lifo, "preferred stack order persists across relaunch")
         XCTAssertTrue(relaunched.stackEntries.isEmpty)
         XCTAssertEqual(Set(relaunched.history.clips.map(\.id)), Set([secret.id, second.id, third.id]))
+    }
+
+    func testMidSequenceCopyInFIFOAndLIFODoesNotHijackRemainingStack() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+
+        XCTAssertTrue(store.startStackRecording())
+        let a = try fixture.copy("Field A")
+        let b = try fixture.copy("Field B")
+        let c = try fixture.copy("Field C")
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [a.id, b.id, c.id])
+
+        let first = try XCTUnwrap(store.nextStackEntry)
+        XCTAssertTrue(store.restore(first.clip, authorizeFile: { _ in nil }))
+        store.consumeStackEntry(entryID: first.id)
+        XCTAssertFalse(store.pasteStack.isRecording)
+
+        let midCut = try fixture.copy("Cut placeholder")
+        XCTAssertEqual(store.history.clips.first?.id, midCut.id, "mid-sequence copies still land in regular History")
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [b.id, c.id], "mid-sequence copy must not hijack FIFO stack")
+
+        for expected in [b.id, c.id] {
+            let next = try XCTUnwrap(store.nextStackEntry)
+            XCTAssertEqual(next.clip.id, expected)
+            XCTAssertTrue(store.restore(next.clip, authorizeFile: { _ in nil }))
+            store.consumeStackEntry(entryID: next.id)
+        }
+        XCTAssertFalse(store.pasteStack.isActive)
+
+        store.toggleStackOrder()
+        XCTAssertEqual(store.pasteStack.order, .lifo)
+        XCTAssertTrue(store.startStackRecording())
+        let x = try fixture.copy("LIFO 1")
+        let y = try fixture.copy("LIFO 2")
+        let z = try fixture.copy("LIFO 3")
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [z.id, y.id, x.id])
+
+        let top = try XCTUnwrap(store.nextStackEntry)
+        XCTAssertTrue(store.restore(top.clip, authorizeFile: { _ in nil }))
+        store.consumeStackEntry(entryID: top.id)
+        _ = try fixture.copy("Midway LIFO noise")
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [y.id, x.id], "mid-sequence copy must not jump to the top of a LIFO stack")
+
+        XCTAssertTrue(store.startStackRecording())
+        let explicit = try fixture.copy("Explicit extra")
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [explicit.id, y.id, x.id])
+    }
+
+    func testDelayedWritePendingCopyRespectsRecordingStateAndExclusions() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let start = ContinuousClock.now
+
+        XCTAssertTrue(store.startStackRecording())
+        fixture.board.clearContents()
+        store.capture(source: nil, now: start)
+        XCTAssertTrue(store.stackEntries.isEmpty)
+        XCTAssertTrue(fixture.board.setString("Delayed recorded", forType: .string))
+        store.capture(source: nil, now: start.advanced(by: .milliseconds(40)))
+        XCTAssertEqual(store.stackEntries.map(\.clip.preview), ["Delayed recorded"])
+
+        fixture.board.clearContents()
+        store.capture(source: nil, now: start.advanced(by: .milliseconds(200)))
+        store.stopStackRecording()
+        XCTAssertTrue(fixture.board.setString("Stopped before write", forType: .string))
+        store.capture(source: nil, now: start.advanced(by: .milliseconds(240)))
+        XCTAssertEqual(store.history.clips.first?.preview, "Stopped before write")
+        XCTAssertEqual(store.stackEntries.map(\.clip.preview), ["Delayed recorded"])
+
+        fixture.board.clearContents()
+        store.capture(source: nil, now: start.advanced(by: .milliseconds(400)))
+        XCTAssertTrue(store.startStackRecording())
+        XCTAssertTrue(fixture.board.setString("Started after clear", forType: .string))
+        store.capture(source: nil, now: start.advanced(by: .milliseconds(440)))
+        XCTAssertEqual(store.history.clips.first?.preview, "Started after clear")
+        XCTAssertEqual(store.stackEntries.map(\.clip.preview), ["Delayed recorded"])
+
+        let excluded = "example.org.delayed-vault"
+        store.preferences.excludedApps[excluded] = "Delayed Vault"
+        fixture.board.clearContents()
+        store.capture(sourceName: "Delayed Vault", bundleID: excluded, now: start.advanced(by: .milliseconds(600)))
+        XCTAssertTrue(fixture.board.setString("Excluded delayed", forType: .string))
+        store.capture(source: nil, now: start.advanced(by: .milliseconds(640)))
+        XCTAssertEqual(store.stackEntries.map(\.clip.preview), ["Delayed recorded"])
+    }
+
+    func testClearingHistoryWhileStackActiveStopsRecordingWhenEmptiedAndKeepsPinned() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+
+        XCTAssertTrue(store.startStackRecording())
+        _ = try fixture.copy("Unpinned 1")
+        _ = try fixture.copy("Unpinned 2")
+        XCTAssertEqual(store.stackEntries.count, 2)
+
+        store.clearUnpinned(ClearScope(store.history))
+        XCTAssertTrue(store.stackEntries.isEmpty)
+        XCTAssertFalse(store.pasteStack.isRecording, "clearing all queued clips must stop zombie recording")
+        XCTAssertFalse(store.pasteStack.isActive)
+
+        _ = try fixture.copy("After clear")
+        XCTAssertTrue(store.stackEntries.isEmpty)
+
+        XCTAssertTrue(store.startStackRecording())
+        let loose = try fixture.copy("Loose entry")
+        let pinned = try fixture.copy("Pinned entry")
+        store.add(pinned.id, to: .favorites)
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [loose.id, pinned.id])
+        store.clearUnpinned(ClearScope(store.history))
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [pinned.id])
+        XCTAssertTrue(store.pasteStack.isActive)
+    }
+
+    func testVeryLargeClipRejectedAndImageClipRetroactiveOCRProtectionInStack() async throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        XCTAssertTrue(store.startStackRecording())
+
+        let oversized = Data(repeating: 0x41, count: Clipboard.byteLimit + 1_024)
+        fixture.board.clearContents()
+        let bigItem = NSPasteboardItem()
+        bigItem.setData(oversized, forType: .string)
+        XCTAssertTrue(fixture.board.writeObjects([bigItem]))
+        store.capture(source: nil)
+        XCTAssertTrue(store.history.clips.isEmpty)
+        XCTAssertTrue(store.stackEntries.isEmpty)
+
+        let imagePayload = try renderTestImage("Invoice 48219")
+        XCTAssertTrue(Clipboard.write(imagePayload, to: fixture.board))
+        store.capture(source: nil)
+        let imageClip = try XCTUnwrap(store.stackEntries.first?.clip)
+        XCTAssertEqual(imageClip.kind, .image)
+        XCTAssertNotNil(imageClip.thumbnail)
+        XCTAssertFalse(imageClip.isPrivate)
+        XCTAssertFalse(store.restore(imageClip, plainText: true, authorizeFile: { _ in nil }))
+        XCTAssertEqual(store.stackEntries.count, 1)
+
+        store.indexRecognizedText("Verification code 742853", for: imageClip.storageID)
+        let protectedEntry = try XCTUnwrap(store.stackEntries.first)
+        XCTAssertTrue(protectedEntry.clip.isPrivate)
+        XCTAssertEqual(protectedEntry.clip.privateKind, .verificationCode)
+        XCTAssertNil(protectedEntry.clip.thumbnail)
+        XCTAssertNil(store.previewPayload(protectedEntry.clip))
+        XCTAssertFalse(store.restore(protectedEntry.clip, authorizeFile: { _ in nil }))
+        XCTAssertEqual(store.stackEntries.count, 1, "retroactively protected image stays queued until authorized")
+
+        let grant = await store.authorize(protectedEntry.clip, reason: "Restore protected image")
+        XCTAssertNotNil(grant)
+        XCTAssertTrue(store.restore(protectedEntry.clip, grant: grant, authorizeFile: { _ in nil }))
+        store.consumeStackEntry(entryID: protectedEntry.id)
+        XCTAssertTrue(fixture.board.types?.contains(Clipboard.concealedType) == true)
+        XCTAssertTrue(store.stackEntries.isEmpty)
     }
 
     func testEmptyRevisionAndDelayedPublishDoNotEnqueueBogusStackEntries() throws {
@@ -512,5 +671,17 @@ final class PasteStackTests: XCTestCase {
         context.cgContext.scaleBy(x: scale, y: scale)
         controller.view.cacheDisplay(in: bounds, to: rep)
         return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+    }
+
+    private func renderTestImage(_ text: String) throws -> Payload {
+        let label = Text(verbatim: text)
+            .font(.system(size: 36, weight: .medium))
+            .foregroundStyle(Color.black)
+            .padding(24)
+            .background(Color.white)
+        let renderer = ImageRenderer(content: label)
+        renderer.scale = 2
+        let data = try XCTUnwrap(renderer.nsImage?.tiffRepresentation)
+        return Payload(items: [[NSPasteboard.PasteboardType.tiff.rawValue: data]])
     }
 }

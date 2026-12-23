@@ -385,7 +385,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         guard !choosingFile, !store.authenticating else { return }
         store.capture()
         if store.nextStackEntry != nil {
-            pasteNextFromStack(plainText: false)
+            pasteNextFromStack(plainText: false, captureFirst: false)
         } else if store.pasteStack.isRecording {
             store.stopStackRecording()
             feedback.show("Paste Stack stopped")
@@ -396,9 +396,9 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func pasteNextFromStack(plainText: Bool) {
+    private func pasteNextFromStack(plainText: Bool, captureFirst: Bool = true) {
         guard !choosingFile, !store.authenticating else { return }
-        store.capture()
+        if captureFirst { store.capture() }
         guard let next = store.nextStackEntry else { return }
         pasteStackEntry(next.entry, plainText: plainText)
     }

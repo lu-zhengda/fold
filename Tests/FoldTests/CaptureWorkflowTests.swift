@@ -118,6 +118,152 @@ final class CaptureWorkflowTests: XCTestCase {
         XCTAssertNil(store.previousClip)
     }
 
+    func testSkippedRevisionMakesPreviousUnknownEvenWhenNewestIsADuplicate() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let first = try fixture.copy("First")
+        let second = try fixture.copy("Second")
+        XCTAssertEqual(store.previousClip?.id, first.id)
+
+        fixture.board.clearContents()
+        fixture.board.setString("Unobserved", forType: .string)
+        let duplicate = try fixture.copy("Second")
+        XCTAssertEqual(duplicate.id, second.id)
+        XCTAssertNil(store.previousClip)
+        _ = try fixture.copy("Third")
+        XCTAssertEqual(store.previousClip?.id, second.id)
+
+        fixture.board.clearContents()
+        fixture.board.setString("Another missed copy", forType: .string)
+        let newest = try fixture.copy("Fourth")
+        XCTAssertNil(store.previousClip)
+        XCTAssertEqual(store.history.clips.map(\.preview), ["Fourth", "Third", "Second", "First"])
+        _ = try fixture.copy("Fifth")
+        XCTAssertEqual(store.previousClip?.id, newest.id)
+    }
+
+    func testPastePreviousAndShelfCaptureDoNotConsumePendingCopy() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let first = try fixture.copy("First")
+        let start = ContinuousClock.now
+        fixture.board.clearContents()
+        store.capture(sourceName: "Editor", bundleID: "example.editor", now: start)
+        XCTAssertNil(store.previousClip)
+        store.capture(source: nil, now: start)
+        store.capture(source: nil, now: start.advanced(by: .milliseconds(99)))
+        let item = NSPasteboardItem()
+        item.setString("Confidential fixture", forType: .string)
+        item.setData(Data(), forType: Clipboard.concealedType)
+        XCTAssertTrue(fixture.board.writeObjects([item]))
+        store.capture(sourceName: "Browser", bundleID: "example.browser", now: start.advanced(by: .milliseconds(100)))
+        let latest = try XCTUnwrap(store.selected)
+        XCTAssertTrue(latest.isPrivate)
+        XCTAssertEqual(latest.source, "Editor")
+        XCTAssertFalse(latest.matches("Confidential fixture"))
+        XCTAssertEqual(store.previousClip?.id, first.id)
+    }
+
+    func testEmptyRevisionExpiresAtOriginalDeadlineDespiteExtraCaptures() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let start = ContinuousClock.now
+        fixture.board.clearContents()
+        store.poll(now: start)
+        store.capture(source: nil, now: start.advanced(by: .milliseconds(99)))
+        store.poll(now: start.advanced(by: .milliseconds(100)))
+        XCTAssertTrue(fixture.board.setString("Too late", forType: .string))
+        store.capture(source: nil, now: start.advanced(by: .milliseconds(101)))
+        XCTAssertTrue(store.history.clips.isEmpty)
+        XCTAssertNil(store.previousClip)
+    }
+
+    func testPollCapturesPendingWriteBeforeMaintenanceWithoutAnotherRevision() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let first = try fixture.copy("First")
+        let start = ContinuousClock.now
+        store.poll(now: start)
+        let revision = fixture.board.clearContents()
+        store.poll(now: start.advanced(by: .milliseconds(100)))
+        XCTAssertTrue(fixture.board.setString("Second", forType: .string))
+        XCTAssertEqual(fixture.board.changeCount, revision)
+        store.poll(now: start.advanced(by: .milliseconds(200)))
+        XCTAssertEqual(store.history.clips.map(\.preview), ["Second", "First"])
+        XCTAssertEqual(store.previousClip?.id, first.id)
+    }
+
+    func testIdlePollRunsMaintenanceEveryHalfSecond() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let start = ContinuousClock.now
+        store.poll(now: start)
+        for boundary in [500, 1_000] {
+            store.pause(for: -1)
+            store.poll(now: start.advanced(by: .milliseconds(boundary - 1)))
+            XCTAssertTrue(store.paused)
+            store.poll(now: start.advanced(by: .milliseconds(boundary)))
+            XCTAssertFalse(store.paused)
+        }
+    }
+
+    func testPendingCopyRemembersPrivateOptOutDuringAnEmptySample() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let start = ContinuousClock.now
+        fixture.board.clearContents()
+        store.capture(source: nil, now: start)
+        store.preferences.includePrivate = false
+        store.capture(source: nil, now: start.advanced(by: .milliseconds(50)))
+        store.preferences.includePrivate = true
+        XCTAssertTrue(fixture.board.setString("Verification code 463902", forType: .string))
+        store.capture(source: nil, now: start.advanced(by: .milliseconds(100)))
+        XCTAssertTrue(store.history.clips.isEmpty)
+    }
+
+    func testPendingCopyCannotCrossPrivacyBoundaries() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let excluded = "example.excluded"
+        store.preferences.excludedApps[excluded] = "Excluded"
+        fixture.board.clearContents()
+        store.capture(sourceName: "Excluded", bundleID: excluded)
+        fixture.board.setString("Excluded at clear", forType: .string)
+        store.capture(source: nil)
+
+        fixture.board.clearContents()
+        store.capture(source: nil)
+        fixture.board.setString("Excluded at write", forType: .string)
+        store.capture(sourceName: "Excluded", bundleID: excluded)
+        store.capture(source: nil)
+
+        fixture.board.clearContents()
+        store.capture(source: nil)
+        store.paused = true
+        fixture.board.setString("Paused", forType: .string)
+        store.paused = false
+        store.capture(source: nil)
+
+        for initialSetting in [false, true] {
+            store.preferences.includePrivate = initialSetting
+            fixture.board.clearContents()
+            store.capture(source: nil)
+            store.preferences.includePrivate.toggle()
+            fixture.board.setString("Verification code 463902", forType: .string)
+            store.capture(source: nil)
+        }
+        XCTAssertTrue(store.history.clips.isEmpty)
+        _ = try fixture.copy("Next")
+        XCTAssertNil(store.previousClip)
+    }
+
     func testCaptureExclusionsTemporaryTypesAndPreferenceOptOut() throws {
         let fixture = try SampleShelf()
         defer { fixture.finish() }

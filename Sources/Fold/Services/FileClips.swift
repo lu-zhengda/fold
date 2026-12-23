@@ -28,6 +28,21 @@ enum FileClips {
                                      includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
+    static func resolvedURLs(in payload: Payload) -> [URL] {
+        payload.items.indices.compactMap { resolve(payload, at: $0)?.url }
+    }
+
+    private static func resolve(_ payload: Payload, at index: Int) -> (url: URL, stale: Bool)? {
+        guard let bytes = payload.items[index][type], let original = URL(dataRepresentation: bytes, relativeTo: nil),
+              original.isFileURL else { return nil }
+        var stale = false
+        guard let bookmark = payload.fileBookmarks?[index],
+              let saved = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI, .withoutMounting],
+                                   relativeTo: nil, bookmarkDataIsStale: &stale),
+              saved.isFileURL else { return (original, false) }
+        return (saved, stale)
+    }
+
     static func restore(_ payload: inout Payload, to board: NSPasteboard, concealed: Bool = false,
                         canPublish: () -> Bool = { true },
                         authorize: (URL) -> URL?) throws {
@@ -37,15 +52,8 @@ enum FileClips {
         var activeScopes: [URL] = []
         defer { for url in activeScopes { url.stopAccessingSecurityScopedResource() } }
 
-        for (index, item) in payload.items.enumerated() {
-            guard let bytes = item[type], let original = URL(dataRepresentation: bytes, relativeTo: nil),
-                  original.isFileURL else { throw CocoaError(.fileReadCorruptFile) }
-            var stale = false
-            let saved = payload.fileBookmarks?[index].flatMap {
-                try? URL(resolvingBookmarkData: $0, options: [.withSecurityScope, .withoutUI, .withoutMounting],
-                         relativeTo: nil, bookmarkDataIsStale: &stale)
-            }
-            var url = saved ?? original
+        for index in payload.items.indices {
+            guard var (url, stale) = resolve(payload, at: index) else { throw CocoaError(.fileReadCorruptFile) }
             let scoped = url.startAccessingSecurityScopedResource()
             if scoped { activeScopes.append(url) }
             var userSelected = false

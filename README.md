@@ -39,7 +39,8 @@ Copy some text, a link, an image or a Finder item. If macOS asks, allow Fold to 
 | Find a clip | Type anywhere in the list, or press ⌘F |
 | Copy or paste to the named app | Return or double-click |
 | Copy only | ⌘C with a clip selected |
-| Use plain text for this copy or paste | ⌥Return |
+| Use plain text, image text, file path, or verification code | ⌥Return |
+| Open link in browser or reveal file in Finder | ⌘O |
 | Show or hide a larger preview | Space with the list focused |
 | Open clip actions | ⌘K or right-click a row |
 | Toggle Favorites | ⌘D |
@@ -60,6 +61,7 @@ Copy some text, a link, an image or a Finder item. If macOS asks, allow Fold to 
 - Search across the clip name, source app, type, preview text and recognized image text. Try `safari 241`, `app:Safari type:link`, `type:image invoice` or `type:private`. Exact phrases rank ahead of separate words and fuzzy matches. The search stays in place as you switch boards. When a board has no results, choose **Search All History** to look elsewhere.
 - Fold builds link titles locally from the address. It never fetches page titles. **Rename Clip** changes only the searchable label. Clear a name to restore the automatic title.
 - Turn on **Compact Shelf** in General to start with the search field and list. Press Space from the list to expand it.
+- Press **⌘K** or right-click a clip to [choose what to paste](docs/CLIP_ACTIONS.md). You can strip tracking parameters, copy text from a screenshot, format JSON or paste a file path. The original stays in history.
 - Drag a row onto a pinboard or use **Actions → Pinboards**. The drag carries only an internal reference. **Add Clips from History** lets you pin several items at once. In **Settings → Pinboards**, rename and reorder boards, manage their contents or open a board.
 - Removing a clip from a board keeps it in history. **Delete Everywhere** removes it from every board. **Clear** is available in unfiltered History in the split view and in Capture settings. It asks for confirmation and permanently removes the indicated unpinned clips, including private ones. Pinned clips and original Finder files stay intact.
 

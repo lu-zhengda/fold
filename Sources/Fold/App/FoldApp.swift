@@ -60,6 +60,8 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
             store: store, use: { [weak self] in self?.use($0) },
             copy: { [weak self] in self?.use($0, copyOnly: true) },
             plainText: { [weak self] in self?.use($0, plainText: true) },
+            transform: { [weak self] clip, transform in self?.use(clip, transform: transform) },
+            openItem: { [weak self] clip in self?.openItem(clip) },
             dismiss: { [weak self] in self?.hide() },
             openSettings: { [weak self] in self?.openSettings() },
             showSettingsPage: { [weak self] page in
@@ -313,7 +315,30 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         use(previous, previous: true)
     }
 
-    private func use(_ clip: Clip, copyOnly: Bool = false, plainText: Bool = false, previous: Bool = false) {
+    private func openItem(_ clip: Clip) {
+        guard !clip.isPrivate, !store.authenticating, !choosingFile else { return }
+        switch clip.kind {
+        case .link:
+            guard let url = store.linkURL(for: clip) else {
+                store.message("Couldn’t open this link.")
+                return
+            }
+            hide()
+            NSWorkspace.shared.open(url)
+        case .files:
+            let urls = store.existingFileURLs(for: clip)
+            guard !urls.isEmpty else {
+                store.message("The original file is unavailable.")
+                return
+            }
+            hide()
+            NSWorkspace.shared.activateFileViewerSelecting(urls)
+        default:
+            break
+        }
+    }
+
+    private func use(_ clip: Clip, copyOnly: Bool = false, plainText: Bool = false, transform: ClipTransform? = nil, previous: Bool = false) {
         guard !store.authenticating, !choosingFile else { return }
         let destination = !copyOnly && canPaste ? target : nil
         let explainCopy = !canPaste && !UserDefaults.standard.bool(forKey: "explainedCopy")
@@ -341,7 +366,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
                 feedback.show("The active app changed. Try again.")
                 return
             }
-            guard store.restore(clip, grant: grant, plainText: plainText, authorizeFile: authorizeFile) else {
+            guard store.restore(clip, grant: grant, plainText: plainText, transform: transform, authorizeFile: authorizeFile) else {
                 if previous { feedback.show("Couldn’t restore the previous clip.") }
                 return
             }
@@ -417,9 +442,13 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         case .copy:
             if let clip = store.selected { use(clip, copyOnly: true) }
         case .plainText:
-            if let clip = store.selected { use(clip, plainText: true) }
+            if let clip = store.selected, let alternate = clip.alternateTransform {
+                use(clip, transform: alternate)
+            }
         case .actions:
             if store.selected != nil { store.actionMenuOpen = true }
+        case .openItem:
+            if let clip = store.selected, clip.canOpenExternally { openItem(clip) }
         case .undo:
             store.undoDelete()
         case .focusSearch:

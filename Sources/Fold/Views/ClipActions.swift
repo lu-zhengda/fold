@@ -23,45 +23,141 @@ struct ClipAction {
     var run: () -> Void = {}
 }
 
-/// Use the same commands for the keyboard menu and a row's contextual menu.
-struct ClipContextActions: View {
-    let actions: [ClipAction]
+enum ClipActionBuilder {
+    static func transformActions(
+        for clip: Clip,
+        canInsert: Bool,
+        available: [ClipTransform] = [],
+        transform: @escaping (ClipTransform) -> Void,
+        openItem: @escaping () -> Void
+    ) -> [ClipAction] {
+        let verb = canInsert ? "Paste" : "Copy"
+        var items: [ClipAction] = []
+        if clip.isPrivate {
+            if clip.privateKind == .verificationCode {
+                items.append(ClipAction(
+                    title: "\(verb) Code Only",
+                    symbol: ClipTransform.verificationCode.symbol,
+                    key: "\r",
+                    modifiers: .option
+                ) { transform(.verificationCode) })
+            } else if clip.supportsPlainText {
+                items.append(ClipAction(
+                    title: "\(verb) as Plain Text",
+                    symbol: ClipTransform.plainText.symbol,
+                    key: "\r",
+                    modifiers: .option
+                ) { transform(.plainText) })
+            }
+            return items
+        }
 
-    var body: some View {
-        ForEach(actions.indices, id: \.self) { index in
-            let action = actions[index]
-            if action.group { Divider() }
-            if action.children.isEmpty {
-                Button(role: action.destructive ? .destructive : nil, action: action.run) {
-                    Label(action.title, systemImage: action.symbol)
-                }
-            } else {
-                Menu {
-                    ForEach(action.children.indices, id: \.self) { child in
-                        let item = action.children[child]
-                        Button(action: item.run) { Label(item.title, systemImage: item.symbol) }
+        switch clip.kind {
+        case .image:
+            if clip.hasRecognizedText {
+                items.append(ClipAction(
+                    title: "\(verb) Text from Image",
+                    symbol: ClipTransform.recognizedText.symbol,
+                    key: "\r",
+                    modifiers: .option
+                ) { transform(.recognizedText) })
+            }
+        case .files:
+            let plural = clip.preview.contains("\n")
+            items.append(ClipAction(
+                title: plural ? "\(verb) File Paths" : "\(verb) File Path",
+                symbol: ClipTransform.filePath.symbol,
+                key: "\r",
+                modifiers: .option
+            ) { transform(.filePath) })
+            items.append(ClipAction(
+                title: "Reveal in Finder",
+                symbol: "folder",
+                key: "o"
+            ) { openItem() })
+        case .link:
+            items.append(ClipAction(
+                title: "\(verb) as Plain Text",
+                symbol: ClipTransform.plainText.symbol,
+                key: "\r",
+                modifiers: .option
+            ) { transform(.plainText) })
+            guard available.contains(.markdownLink) else { return items }
+            items.append(ClipAction(
+                title: "Open Link",
+                symbol: "safari",
+                key: "o"
+            ) { openItem() })
+            if available.contains(.cleanLink) {
+                items.append(ClipAction(
+                    title: "\(verb) Clean Link",
+                    symbol: ClipTransform.cleanLink.symbol
+                ) { transform(.cleanLink) })
+            }
+            items.append(ClipAction(
+                title: "\(verb) as Markdown Link",
+                symbol: ClipTransform.markdownLink.symbol
+            ) { transform(.markdownLink) })
+        case .color:
+            items.append(ClipAction(
+                title: "\(verb) as Plain Text",
+                symbol: ClipTransform.plainText.symbol,
+                key: "\r",
+                modifiers: .option
+            ) { transform(.plainText) })
+            if available.contains(.colorRGB), let color = clip.colorValue {
+                let formats: [(ClipTransform, String)] = [
+                    (.colorRGB, "RGB (\(color.rgbString))"),
+                    (.colorHSL, "HSL (\(color.hslString))"),
+                    (.colorSwiftUI, "SwiftUI")
+                ]
+                items.append(ClipAction(
+                    title: "\(verb) Color As",
+                    symbol: "paintpalette",
+                    children: formats.map { kind, label in
+                        ClipAction(title: label, symbol: kind.symbol) { transform(kind) }
                     }
-                } label: {
-                    Label(action.title, systemImage: action.symbol)
-                }
+                ))
+            }
+        case .text, .code:
+            items.append(ClipAction(
+                title: "\(verb) as Plain Text",
+                symbol: ClipTransform.plainText.symbol,
+                key: "\r",
+                modifiers: .option
+            ) { transform(.plainText) })
+            if !available.isEmpty {
+                items.append(ClipAction(
+                    title: "Transform",
+                    symbol: "wand.and.stars",
+                    children: available.map { kind in
+                        ClipAction(title: kind.title, symbol: kind.symbol) { transform(kind) }
+                    }
+                ))
             }
         }
+        return items
     }
 }
 
+/// Use the same commands for the keyboard menu and a row's contextual menu.
 struct ActionMenuAnchor: NSViewRepresentable {
     @Binding var presented: Bool
-    var actions: [ClipAction]
+    var isRow = false
+    var actions: () -> [ClipAction]
 
     func makeNSView(context: Context) -> Anchor { Anchor() }
 
     func updateNSView(_ view: Anchor, context: Context) {
+        view.rowActions = isRow ? actions : nil
         guard presented, !view.scheduled else { return }
         view.scheduled = true
         DispatchQueue.main.async {
             defer { view.scheduled = false; presented = false }
-            guard presented, view.window?.isVisible == true, !actions.isEmpty else { return }
-            let menu = view.makeMenu(actions)
+            guard presented, view.window?.isVisible == true else { return }
+            let items = actions()
+            guard !items.isEmpty else { return }
+            let menu = view.makeMenu(items)
             menu.popUp(positioning: nil, at: .zero, in: view)
         }
     }
@@ -69,7 +165,19 @@ struct ActionMenuAnchor: NSViewRepresentable {
     final class Anchor: NSView {
         var scheduled = false
 
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        var rowActions: (() -> [ClipAction])?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard rowActions != nil, let event = NSApp.currentEvent,
+                  event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+            else { return nil }
+            return super.hitTest(point)
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            guard let rowActions else { return nil }
+            return makeMenu(rowActions())
+        }
 
         func makeMenu(_ actions: [ClipAction]) -> NSMenu {
             let menu = NSMenu()

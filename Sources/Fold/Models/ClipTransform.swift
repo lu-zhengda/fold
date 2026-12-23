@@ -146,8 +146,10 @@ enum ClipTransform: String, CaseIterable, Equatable {
         }
     }
 
+    static let maxDiscoveryBytes = 1_048_576
+
     static func available(for kind: ClipKind, text: String) -> [ClipTransform] {
-        guard !text.isEmpty else { return [] }
+        guard !text.isEmpty, text.utf8.count <= maxDiscoveryBytes else { return [] }
         switch kind {
         case .files, .image: return []
         case .color: return ClipColor.parse(text) == nil ? [] : [.colorRGB, .colorHSL, .colorSwiftUI]
@@ -158,9 +160,9 @@ enum ClipTransform: String, CaseIterable, Equatable {
         }
 
         var actions: [ClipTransform] = []
-        if let object = jsonObject(text) {
-            if let pretty = formatJSON(object, pretty: true), pretty != text { actions.append(.prettyJSON) }
-            if let compact = formatJSON(object, pretty: false), compact != text { actions.append(.minifyJSON) }
+        if isValidJSON(text) {
+            if let pretty = formatValidatedJSON(text, pretty: true), pretty != text { actions.append(.prettyJSON) }
+            if let compact = formatValidatedJSON(text, pretty: false), compact != text { actions.append(.minifyJSON) }
         }
         if text.contains("%"), applyText(.decodeURL, to: text) != nil { actions.append(.decodeURL) }
         if decodeBase64(text) != nil { actions.append(.decodeBase64) }
@@ -226,12 +228,13 @@ enum ClipTransform: String, CaseIterable, Equatable {
 
     static func cleanLink(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard webURL(trimmed) != nil, var components = URLComponents(string: trimmed),
+        guard let url = webURL(trimmed), let host = url.host,
+              var components = URLComponents(string: trimmed),
               let query = components.percentEncodedQuery else { return nil }
         let fields = query.split(separator: "&", omittingEmptySubsequences: false)
         let kept = fields.filter { field in
             let name = field.prefix { $0 != "=" }
-            return !isTrackingParameter(name.removingPercentEncoding ?? String(name))
+            return !isTrackingParameter(name.removingPercentEncoding ?? String(name), host: host)
         }
         guard kept.count < fields.count else { return nil }
         components.percentEncodedQuery = kept.isEmpty ? nil : kept.joined(separator: "&")
@@ -261,12 +264,21 @@ enum ClipTransform: String, CaseIterable, Equatable {
     static func extractVerificationCode(from text: String) -> String? {
         guard !text.isEmpty else { return nil }
         let range = NSRange(text.startIndex..., in: text)
+        var candidates = Set<String>()
+        if let expression = verificationCodeCandidateExpression {
+            for match in expression.matches(in: text, range: range) {
+                guard let capture = Range(match.range, in: text) else { continue }
+                candidates.insert(String(text[capture]).filter(\.isNumber))
+                if candidates.count > 1 { return nil }
+            }
+        }
+        guard candidates.count == 1, let candidate = candidates.first else { return nil }
         for expression in verificationCodeExpressions {
             guard let match = expression.firstMatch(in: text, range: range),
                   match.numberOfRanges > 1,
                   let capture = Range(match.range(at: 1), in: text) else { continue }
             let digits = String(text[capture]).filter(\.isNumber)
-            if (4...10).contains(digits.count) { return digits }
+            if digits == candidate { return digits }
         }
         return nil
     }
@@ -289,8 +301,8 @@ enum ClipTransform: String, CaseIterable, Equatable {
                 return lines.filter { seen.insert($0).inserted }
             }
         case .prettyJSON, .minifyJSON:
-            guard let object = jsonObject(text) else { return nil }
-            return formatJSON(object, pretty: transform == .prettyJSON)
+            guard isValidJSON(text) else { return nil }
+            return formatValidatedJSON(text, pretty: transform == .prettyJSON)
         case .uppercase:
             return text.localizedUppercase
         case .lowercase:
@@ -329,21 +341,96 @@ enum ClipTransform: String, CaseIterable, Equatable {
         return (lines, trailingNewline)
     }
 
-    private static func jsonObject(_ text: String) -> Any? {
+    private static func isValidJSON(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (trimmed.hasPrefix("{") && trimmed.hasSuffix("}")) ||
                 (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")),
               let data = trimmed.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data, options: []) else { return nil }
-        return object
+              (try? JSONSerialization.jsonObject(with: data, options: [])) != nil else { return false }
+        return true
     }
 
-    private static func formatJSON(_ object: Any, pretty: Bool) -> String? {
-        var options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes]
-        if pretty { options.insert(.prettyPrinted) }
-        guard let output = try? JSONSerialization.data(withJSONObject: object, options: options),
-              let formatted = String(data: output, encoding: .utf8) else { return nil }
-        return formatted
+    private static func isJSONWhitespace(_ byte: UInt8) -> Bool {
+        byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
+    }
+
+    /// Reformats validated JSON by editing only whitespace outside strings so numbers, key order, duplicates and escapes stay verbatim.
+    private static func formatValidatedJSON(_ text: String, pretty: Bool) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bytes = Array(trimmed.utf8)
+        var output: [UInt8] = []
+        output.reserveCapacity(pretty ? bytes.count + bytes.count / 4 : bytes.count)
+        var inString = false
+        var escaped = false
+        var depth = 0
+        var index = 0
+
+        func appendIndent(_ level: Int) {
+            for _ in 0..<(level * 2) { output.append(0x20) }
+        }
+
+        func nextNonWhitespaceByte(after position: Int) -> UInt8? {
+            var cursor = position + 1
+            while cursor < bytes.count, isJSONWhitespace(bytes[cursor]) { cursor += 1 }
+            return cursor < bytes.count ? bytes[cursor] : nil
+        }
+
+        while index < bytes.count {
+            let byte = bytes[index]
+            if inString {
+                output.append(byte)
+                if escaped {
+                    escaped = false
+                } else if byte == 0x5C {
+                    escaped = true
+                } else if byte == 0x22 {
+                    inString = false
+                }
+                index += 1
+                continue
+            }
+            if isJSONWhitespace(byte) {
+                index += 1
+                continue
+            }
+            switch byte {
+            case 0x22:
+                inString = true
+                output.append(byte)
+            case 0x7B, 0x5B:
+                output.append(byte)
+                let closing: UInt8 = byte == 0x7B ? 0x7D : 0x5D
+                if nextNonWhitespaceByte(after: index) == closing {
+                    while index + 1 < bytes.count, isJSONWhitespace(bytes[index + 1]) { index += 1 }
+                    index += 1
+                    output.append(closing)
+                } else if pretty {
+                    depth += 1
+                    output.append(0x0A)
+                    appendIndent(depth)
+                }
+            case 0x7D, 0x5D:
+                if pretty {
+                    depth = max(0, depth - 1)
+                    output.append(0x0A)
+                    appendIndent(depth)
+                }
+                output.append(byte)
+            case 0x2C:
+                output.append(byte)
+                if pretty {
+                    output.append(0x0A)
+                    appendIndent(depth)
+                }
+            case 0x3A:
+                output.append(byte)
+                if pretty { output.append(0x20) }
+            default:
+                output.append(byte)
+            }
+            index += 1
+        }
+        return String(bytes: output, encoding: .utf8)
     }
 
     private static func decodeBase64(_ text: String) -> String? {
@@ -376,11 +463,24 @@ enum ClipTransform: String, CaseIterable, Equatable {
             (!CharacterSet.controlCharacters.contains(scalar) && scalar.value != 0xFFFD)
     }
 
-    private static func isTrackingParameter(_ name: String) -> Bool {
+    private static func isTrackingParameter(_ name: String, host: String) -> Bool {
         let lower = name.lowercased()
+        if lower == "si" { return stripsShareIdentifier(for: host) }
         if trackingParameters.contains(lower) { return true }
         return trackingPrefixes.contains { lower.hasPrefix($0) }
     }
+
+    private static func stripsShareIdentifier(for host: String) -> Bool {
+        let normalized = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return shareIdentifierDomains.contains { domain in
+            normalized == domain || normalized.hasSuffix("." + domain)
+        }
+    }
+
+    private static let shareIdentifierDomains = [
+        "youtube.com", "youtu.be", "youtube-nocookie.com",
+        "spotify.com", "spoti.fi"
+    ]
 
     private static let trackingPrefixes = [
         "utm_", "mc_", "oly_", "vero_", "_hs", "hsa_"
@@ -388,7 +488,7 @@ enum ClipTransform: String, CaseIterable, Equatable {
 
     private static let trackingParameters: Set<String> = [
         "fbclid", "gclid", "gbraid", "wbraid", "dclid", "msclkid", "yclid",
-        "igshid", "si", "spm", "mkt_tok", "ref_src", "ref_url", "s_cid",
+        "igshid", "spm", "mkt_tok", "ref_src", "ref_url", "s_cid",
         "wickedid", "twclid", "ttclid", "li_fat_id", "scid", "s_kwcid",
         "cmpid", "icid", "rb_clickid", "guccounter", "guce_referrer",
         "guce_referrer_sig", "_openstat"
@@ -396,10 +496,14 @@ enum ClipTransform: String, CaseIterable, Equatable {
 
     private static let percentEncodingExpression = try? NSRegularExpression(pattern: "%[0-9A-Fa-f]{2}")
 
+    private static let codeTokenPattern = #"(?:(?<![0-9-])[0-9]{3}[ -][0-9]{3}(?![0-9-])|(?<![0-9])[0-9]{4,8}(?![0-9]))"#
+
+    private static let verificationCodeCandidateExpression = try? NSRegularExpression(pattern: codeTokenPattern)
+
     private static let verificationCodeExpressions: [NSRegularExpression] = [
         #"^\s*([0-9]{6}|[0-9]{3}[ -][0-9]{3}|[0-9]{8})\s*$"#,
-        #"\b(?:verification|security|confirmation|one[- ]time|login|authentication|2fa|otp|passcode)\b[^\r\n0-9]{0,32}([0-9][0-9 -]{2,10}[0-9])\b"#,
-        #"\b([0-9]{4,8})\b[^\r\n0-9]{0,24}\b(?:verification|security|one[- ]time|login|2fa|otp|passcode)\b"#,
-        #"(?m)^\s*([0-9]{4,8}|[0-9]{3}[ -][0-9]{3})\s*$"#
+        #"\b(?:verification|security|confirmation|one[- ]time|login|authentication|2fa|otp|passcode)\b[^\r\n0-9]{0,32}("# + codeTokenPattern + #")"#,
+        #"("# + codeTokenPattern + #")[^\r\n0-9]{0,24}\b(?:verification|security|one[- ]time|login|2fa|otp|passcode)\b"#,
+        #"(?m)^\s*("# + codeTokenPattern + #")\s*$"#
     ].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
 }

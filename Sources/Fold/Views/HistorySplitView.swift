@@ -489,6 +489,7 @@ struct HistorySplitView: View {
             }
         }
         .accessibilityAction { use(clip) }
+        .accessibilityAction(.showMenu) { store.selection = clip.id; store.actionMenuOpen = true }
         .accessibilityAction(named: Text(insertionTitle)) { use(clip) }
         .accessibilityAction(named: "Copy Only") { copy(clip) }
         .accessibilityAction(named: "Preview") { store.togglePreview(for: clip) }

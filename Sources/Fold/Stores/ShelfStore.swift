@@ -336,7 +336,8 @@ final class ShelfStore: ObservableObject {
     }
 
     func menuTransforms(for clip: Clip) -> [ClipTransform] {
-        guard isCurrentPublicClip(clip), clip.kind != .files, clip.kind != .image else { return [] }
+        guard isCurrentPublicClip(clip), clip.kind != .files, clip.kind != .image,
+              clip.size <= ClipTransform.maxDiscoveryBytes else { return [] }
         if let cached = transformCache, cached.storageID == clip.storageID { return cached.actions }
         guard let payload = previewPayload(clip), let text = Clipboard.plainText(payload) else { return [] }
         let actions = ClipTransform.available(for: clip.kind, text: text)

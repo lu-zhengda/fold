@@ -31,8 +31,35 @@ final class ClipTransformTests: XCTestCase {
         let tracked = "https://example.com/article?utm_source=newsletter&id=42&fbclid=abc123&page=2#summary"
         XCTAssertEqual(ClipTransform.cleanLink(tracked), "https://example.com/article?id=42&page=2#summary")
 
-        let onlyTracking = "https://example.com/post?utm_medium=social&gclid=xyz&si=shareid"
+        let onlyTracking = "https://example.com/post?utm_medium=social&gclid=xyz"
         XCTAssertEqual(ClipTransform.cleanLink(onlyTracking), "https://example.com/post")
+
+        XCTAssertEqual(
+            ClipTransform.cleanLink("https://example.com/post?utm_medium=social&si=shareid"),
+            "https://example.com/post?si=shareid"
+        )
+        XCTAssertNil(ClipTransform.cleanLink("https://example.com/post?si=shareid"))
+        XCTAssertNil(ClipTransform.cleanLink("https://notyoutube.com/watch?v=1&si=abc"))
+        XCTAssertEqual(
+            ClipTransform.cleanLink("https://www.youtube.com/watch?v=abc123&si=sharetoken"),
+            "https://www.youtube.com/watch?v=abc123"
+        )
+        XCTAssertEqual(
+            ClipTransform.cleanLink("https://youtu.be/abc123?si=sharetoken"),
+            "https://youtu.be/abc123"
+        )
+        XCTAssertEqual(
+            ClipTransform.cleanLink("https://music.youtube.com/watch?v=abc123&si=sharetoken"),
+            "https://music.youtube.com/watch?v=abc123"
+        )
+        XCTAssertEqual(
+            ClipTransform.cleanLink("https://open.spotify.com/track/42?si=sharetoken"),
+            "https://open.spotify.com/track/42"
+        )
+        XCTAssertEqual(
+            ClipTransform.cleanLink("https://spoti.fi/abc?si=sharetoken"),
+            "https://spoti.fi/abc"
+        )
 
         let alreadyClean = "https://example.com/post?id=42&sort=recent"
         XCTAssertNil(ClipTransform.cleanLink(alreadyClean))
@@ -70,6 +97,13 @@ final class ClipTransformTests: XCTestCase {
         XCTAssertEqual(ClipTransform.extractVerificationCode(from: "Code for login is 1234"), "1234")
         XCTAssertEqual(ClipTransform.extractVerificationCode(from: "987654 is your 2FA code"), "987654")
         XCTAssertEqual(ClipTransform.extractVerificationCode(from: "Your sign-in code:\n554433"), "554433")
+        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "Your OTP is 482913 - 10 minutes"), "482913")
+        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "Your OTP is 482 913 - 10 minutes"), "482913")
+        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "Your verification code is 842119. Re-enter 842119."), "842119")
+
+        XCTAssertNil(ClipTransform.extractVerificationCode(from: "Your security code for card ending 4242 is 482913"))
+        XCTAssertNil(ClipTransform.extractVerificationCode(from: "Security alert 2024: your code is 482913"))
+        XCTAssertNil(ClipTransform.extractVerificationCode(from: "Your verification code is 123-456-789"))
         XCTAssertNil(ClipTransform.extractVerificationCode(from: "Just a private note without digits"))
     }
 
@@ -77,14 +111,15 @@ final class ClipTransformTests: XCTestCase {
         let jsonClip = sampleClip(preview: #"{"b":2,"a":1}"#)
         let jsonTransforms = ClipTransform.available(for: .text, text: jsonClip.preview)
         XCTAssertTrue(jsonTransforms.contains(.prettyJSON))
-        XCTAssertTrue(jsonTransforms.contains(.minifyJSON))
+        XCTAssertFalse(jsonTransforms.contains(.minifyJSON))
         XCTAssertFalse(jsonTransforms.contains(.sortLines))
         let jsonPayload = Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(jsonClip.preview.utf8)]])
         let pretty = try XCTUnwrap(ClipTransform.apply(.prettyJSON, to: jsonPayload, clip: jsonClip))
-        XCTAssertTrue(pretty.contains("\n"))
-        XCTAssertTrue(pretty.contains(#""a" : 1"#))
+        XCTAssertEqual(pretty, "{\n  \"b\": 2,\n  \"a\": 1\n}")
+        XCTAssertTrue(ClipTransform.available(for: .text, text: pretty).contains(.minifyJSON))
+        XCTAssertFalse(ClipTransform.available(for: .text, text: pretty).contains(.prettyJSON))
         let minified = try XCTUnwrap(ClipTransform.apply(.minifyJSON, to: Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(pretty.utf8)]]), clip: jsonClip))
-        XCTAssertEqual(minified, #"{"a":1,"b":2}"#)
+        XCTAssertEqual(minified, #"{"b":2,"a":1}"#)
 
         let multi = sampleClip(preview: "banana\napple\nbanana\n")
         let multiTransforms = ClipTransform.available(for: .text, text: multi.preview)
@@ -128,6 +163,36 @@ final class ClipTransformTests: XCTestCase {
         XCTAssertFalse(ClipTransform.available(for: .text, text: plainWord.preview).contains(.decodeBase64))
     }
 
+    func testJSONFormattingPreservesNumbersDuplicatesKeyOrderEscapesUnicodeAndEmptyContainers() throws {
+        let raw = #"{"price":1.10,"sci":1e2,"longDec":0.123456789012345678901234567890,"bigInt":9007199254740993,"dup":1,"dup":2,"z":true,"a":false,"escaped":"quote \" back \\ slash \/ line \n hex \u0041 braces { [ : , ] }","unicode":"café 🚀 日本語","emptyObj":{  },"emptyArr":[  ],"nested":[[],[{}]]}"#
+        let clip = sampleClip(preview: raw)
+        let payload = Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(raw.utf8)]])
+
+        let pretty = try XCTUnwrap(ClipTransform.apply(.prettyJSON, to: payload, clip: clip))
+        XCTAssertTrue(pretty.contains(#""price": 1.10"#))
+        XCTAssertTrue(pretty.contains(#""sci": 1e2"#))
+        XCTAssertTrue(pretty.contains(#""longDec": 0.123456789012345678901234567890"#))
+        XCTAssertTrue(pretty.contains(#""bigInt": 9007199254740993"#))
+        XCTAssertEqual(pretty.components(separatedBy: #""dup":"#).count - 1, 2)
+        let zRange = try XCTUnwrap(pretty.range(of: #""z": true"#))
+        let aRange = try XCTUnwrap(pretty.range(of: #""a": false"#))
+        XCTAssertLessThan(zRange.lowerBound, aRange.lowerBound)
+        XCTAssertTrue(pretty.contains(#""escaped": "quote \" back \\ slash \/ line \n hex \u0041 braces { [ : , ] }""#))
+        XCTAssertTrue(pretty.contains(#""unicode": "café 🚀 日本語""#))
+        XCTAssertTrue(pretty.contains(#""emptyObj": {}"#))
+        XCTAssertTrue(pretty.contains(#""emptyArr": []"#))
+        XCTAssertTrue(pretty.contains("\"nested\": [\n    [],\n    [\n      {}\n    ]\n  ]"))
+
+        let minified = try XCTUnwrap(ClipTransform.apply(.minifyJSON, to: Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(pretty.utf8)]]), clip: clip))
+        let expectedMinified = #"{"price":1.10,"sci":1e2,"longDec":0.123456789012345678901234567890,"bigInt":9007199254740993,"dup":1,"dup":2,"z":true,"a":false,"escaped":"quote \" back \\ slash \/ line \n hex \u0041 braces { [ : , ] }","unicode":"café 🚀 日本語","emptyObj":{},"emptyArr":[],"nested":[[],[{}]]}"#
+        XCTAssertEqual(minified, expectedMinified)
+
+        XCTAssertEqual(ClipTransform.apply(.prettyJSON, to: Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data("{ \n }".utf8)]]), clip: clip), "{}")
+        XCTAssertEqual(ClipTransform.apply(.minifyJSON, to: Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data("[ \t\n ]".utf8)]]), clip: clip), "[]")
+        XCTAssertFalse(ClipTransform.available(for: .text, text: "{}").contains(.prettyJSON))
+        XCTAssertFalse(ClipTransform.available(for: .text, text: "[]").contains(.minifyJSON))
+    }
+
     @MainActor
     func testMenuDiscoveryUsesCompletePayloadAndSkipsClosedMenus() throws {
         let fixture = try SampleShelf()
@@ -163,6 +228,12 @@ final class ClipTransformTests: XCTestCase {
         XCTAssertTrue(actions.contains(.singleLine))
         store.protect(multi)
         XCTAssertTrue(store.menuTransforms(for: multi).isEmpty)
+
+        let oversizedText = String(repeating: "a", count: ClipTransform.maxDiscoveryBytes + 1)
+        XCTAssertTrue(ClipTransform.available(for: .text, text: oversizedText).isEmpty)
+        let oversizedClip = try fixture.copy(oversizedText)
+        XCTAssertTrue(store.menuTransforms(for: oversizedClip).isEmpty)
+        XCTAssertNil(store.transformCache)
     }
 
     @MainActor
@@ -173,7 +244,7 @@ final class ClipTransformTests: XCTestCase {
         let store = fixture.store
         store.destinationName = "Notes"
         let link = try fixture.copy("https://example.com/guide?utm_source=mail&id=7")
-        let json = try fixture.copy(#"{"b":2,"a":1}"#)
+        let json = try fixture.copy(#"{"b": 2, "a": 1}"#)
 
         let frames = FrameStore()
         let size = CGSize(width: Metrics.panelWidth, height: Metrics.panelHeight)
@@ -258,6 +329,60 @@ final class ClipTransformTests: XCTestCase {
     }
 
     @MainActor
+    func testRowExposesSystemShowMenuAccessibilityAction() throws {
+        let app = NSApplication.shared
+        let previousEnhanced = app.value(forKey: "accessibilityEnhancedUserInterface")
+        app.setValue(true, forKey: "accessibilityEnhancedUserInterface")
+        defer { app.setValue(previousEnhanced, forKey: "accessibilityEnhancedUserInterface") }
+
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let first = try fixture.copy("https://example.com/guide?utm_source=mail&id=7")
+        _ = try fixture.copy("Newer clip")
+
+        let size = CGSize(width: Metrics.panelWidth, height: Metrics.panelHeight)
+        let shelf = HistorySplitView(store: store, canPaste: { true })
+        let window = NSWindow(
+            contentRect: NSRect(origin: CGPoint(x: -10_000, y: -10_000), size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        let host = NSHostingView(rootView: shelf.frame(width: size.width, height: size.height))
+        host.frame = NSRect(origin: .zero, size: size)
+        window.contentView = host
+        defer {
+            store.actionMenuOpen = false
+            window.close()
+        }
+        window.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        window.layoutIfNeeded()
+
+        func findNode(in object: Any, identifier: String) -> AnyObject? {
+            let node = object as AnyObject
+            if (node.accessibilityIdentifier?() as String?) == identifier { return node }
+            for child in (node.accessibilityChildren?() ?? []) {
+                if let match = findNode(in: child, identifier: identifier) { return match }
+            }
+            return nil
+        }
+
+        let targetID = "row.\(first.id.uuidString)"
+        let rowNode = try XCTUnwrap(findNode(in: host, identifier: targetID))
+        let selector = #selector(NSAccessibilityProtocol.accessibilityPerformShowMenu)
+        XCTAssertEqual(rowNode.isAccessibilitySelectorAllowed?(selector), true)
+        XCTAssertFalse(store.actionMenuOpen)
+        XCTAssertNotEqual(store.selection, first.id)
+        XCTAssertEqual(rowNode.accessibilityPerformShowMenu?(), true)
+        XCTAssertEqual(store.selection, first.id)
+        XCTAssertTrue(store.actionMenuOpen)
+    }
+
+    @MainActor
     func testPrivateVerificationCodeRestoreRequiresAuthConcealsAndPreservesOriginal() async throws {
         let fixture = try SampleShelf()
         defer { fixture.finish() }
@@ -286,6 +411,16 @@ final class ClipTransformTests: XCTestCase {
         let verifyGrant = await store.authorize(clip, reason: "Verify")
         let stored = try fixture.library.payload(for: clip.id, grant: verifyGrant)
         XCTAssertEqual(Clipboard.plainText(stored), message)
+
+        let ambiguous = try fixture.copy("Your security code for card ending 4242 is 482913")
+        XCTAssertTrue(ambiguous.isPrivate)
+        XCTAssertEqual(ambiguous.privateKind, .verificationCode)
+        fixture.board.clearContents()
+        fixture.board.setString("Untouched", forType: .string)
+        let ambiguousGrant = await store.authorize(ambiguous, reason: "Ambiguous")
+        XCTAssertFalse(store.restore(ambiguous, grant: ambiguousGrant, transform: .verificationCode, authorizeFile: { _ in nil }))
+        XCTAssertEqual(fixture.board.string(forType: .string), "Untouched")
+        XCTAssertEqual(store.notice, "Couldn’t find a verification code in this clip.")
     }
 
     @MainActor

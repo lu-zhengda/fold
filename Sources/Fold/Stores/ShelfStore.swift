@@ -87,7 +87,8 @@ final class ShelfStore: ObservableObject {
         let sourceName: String
         let bundleID: String?
         let prior: UUID?
-        let includePrivate: Bool
+        let deadline: ContinuousClock.Instant
+        var includePrivate = true
     }
     private var pendingCopy: PendingCopy?
     private var nextMaintenance = ContinuousClock.now
@@ -201,17 +202,17 @@ final class ShelfStore: ObservableObject {
     }
 
     /// Keep the fast idle path to a revision check. Refresh permission, pause and retention on a slower cadence.
-    private func poll() {
-        guard pendingCopy != nil || pasteboard.changeCount != lastChange || nextMaintenance <= .now else { return }
-        nextMaintenance = .now.advanced(by: .milliseconds(500))
-        capture()
+    func poll(now: ContinuousClock.Instant = .now) {
+        guard pendingCopy != nil || pasteboard.changeCount != lastChange || nextMaintenance <= now else { return }
+        nextMaintenance = now.advanced(by: .milliseconds(500))
+        capture(now: now)
     }
 
-    func capture(source: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) {
-        capture(sourceName: source?.localizedName ?? "Clipboard", bundleID: source?.bundleIdentifier)
+    func capture(source: NSRunningApplication? = NSWorkspace.shared.frontmostApplication, now: ContinuousClock.Instant = .now) {
+        capture(sourceName: source?.localizedName ?? "Clipboard", bundleID: source?.bundleIdentifier, now: now)
     }
 
-    func capture(sourceName: String, bundleID: String?) {
+    func capture(sourceName: String, bundleID: String?, now: ContinuousClock.Instant = .now) {
         if smokeLibrary == nil, let resumeDate, resumeDate <= .now { paused = false }
         if nextPrune <= .now && smokeLibrary == nil { pruneByAge() }
         let board = pasteboard
@@ -230,23 +231,23 @@ final class ShelfStore: ObservableObject {
             return
         }
         guard smokeLibrary != nil || !paused, let library else { return }
-        let includePrivate = smokeLibrary != nil || preferences.includePrivate
-        let copy = retry ?? PendingCopy(sourceName: sourceName, bundleID: bundleID, prior: prior, includePrivate: includePrivate)
         let sources = [bundleID, retry?.bundleID].compactMap { $0 }
         if smokeLibrary == nil, sources.contains(where: { preferences.excludedApps[$0] != nil }) { return }
-        /// A writer can clear the board and publish its items in the same revision, across two polls.
-        if retry == nil, board.types?.isEmpty == true {
+        /// Paste Previous can open the shelf and sample twice before a writer finishes the same revision.
+        var copy = retry ?? PendingCopy(sourceName: sourceName, bundleID: bundleID, prior: prior,
+                                        deadline: now.advanced(by: .milliseconds(100)))
+        if smokeLibrary == nil, !preferences.includePrivate { copy.includePrivate = false }
+        if now < copy.deadline, board.types?.isEmpty == true {
             pendingCopy = copy
             return
         }
-        let allowPrivate = includePrivate && copy.includePrivate
-        guard board.changeCount == revision, let payload = Clipboard.read(board, includePrivate: allowPrivate),
+        guard board.changeCount == revision, let payload = Clipboard.read(board, includePrivate: copy.includePrivate),
               board.changeCount == revision else {
             noteCapture("unreadable")
             return
         }
         do {
-            guard let clip = try library.record(payload, source: copy.sourceName, sourceBundleID: copy.bundleID, includePrivate: allowPrivate) else { return }
+            guard let clip = try library.record(payload, source: copy.sourceName, sourceBundleID: copy.bundleID, includePrivate: copy.includePrivate) else { return }
             remember(clip.id, after: copy.prior)
             history = library.history
             if clip.kind == .image, !clip.isPrivate { updateRecognition() }

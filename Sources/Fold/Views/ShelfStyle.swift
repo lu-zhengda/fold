@@ -63,10 +63,7 @@ extension Clip {
     }
 
     var alternateTransform: ClipTransform? {
-        if isPrivate {
-            if privateKind == .verificationCode { return .verificationCode }
-            return supportsPlainText ? .plainText : nil
-        }
+        if isPrivate { return supportsPlainText ? .plainText : nil }
         switch kind {
         case .image: return hasRecognizedText ? .recognizedText : nil
         case .files: return .filePath

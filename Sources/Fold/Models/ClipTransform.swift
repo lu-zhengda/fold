@@ -84,7 +84,6 @@ enum ClipTransform: String, CaseIterable, Equatable {
     case colorRGB
     case colorHSL
     case colorSwiftUI
-    case verificationCode
     case prettyJSON
     case minifyJSON
     case decodeURL
@@ -109,7 +108,6 @@ enum ClipTransform: String, CaseIterable, Equatable {
         case .colorRGB: "RGB"
         case .colorHSL: "HSL"
         case .colorSwiftUI: "SwiftUI Color"
-        case .verificationCode: "Code Only"
         case .prettyJSON: "Format JSON"
         case .minifyJSON: "Minify JSON"
         case .decodeURL: "Decode URL"
@@ -134,7 +132,6 @@ enum ClipTransform: String, CaseIterable, Equatable {
         case .markdownLink: "doc.plaintext"
         case .filePath: "folder"
         case .colorRGB, .colorHSL, .colorSwiftUI: "paintpalette"
-        case .verificationCode: "number"
         case .prettyJSON, .minifyJSON: "curlybraces"
         case .decodeURL, .encodeURL: "link"
         case .decodeBase64, .encodeBase64: "chevron.left.forwardslash.chevron.right"
@@ -217,9 +214,6 @@ enum ClipTransform: String, CaseIterable, Equatable {
         case .colorSwiftUI:
             guard let text = Clipboard.plainText(payload), let color = ClipColor.parse(text) else { return nil }
             return color.swiftUIString
-        case .verificationCode:
-            guard let text = Clipboard.plainText(payload) else { return nil }
-            return extractVerificationCode(from: text)
         default:
             guard let text = Clipboard.plainText(payload) else { return nil }
             return applyText(transform, to: text)
@@ -259,28 +253,6 @@ enum ClipTransform: String, CaseIterable, Equatable {
         let paths = FileClips.resolvedURLs(in: payload).map(\.path)
         guard !paths.isEmpty else { return nil }
         return paths.joined(separator: "\n")
-    }
-
-    static func extractVerificationCode(from text: String) -> String? {
-        guard !text.isEmpty else { return nil }
-        let range = NSRange(text.startIndex..., in: text)
-        var candidates = Set<String>()
-        if let expression = verificationCodeCandidateExpression {
-            for match in expression.matches(in: text, range: range) {
-                guard let capture = Range(match.range, in: text) else { continue }
-                candidates.insert(String(text[capture]).filter(\.isNumber))
-                if candidates.count > 1 { return nil }
-            }
-        }
-        guard candidates.count == 1, let candidate = candidates.first else { return nil }
-        for expression in verificationCodeExpressions {
-            guard let match = expression.firstMatch(in: text, range: range),
-                  match.numberOfRanges > 1,
-                  let capture = Range(match.range(at: 1), in: text) else { continue }
-            let digits = String(text[capture]).filter(\.isNumber)
-            if digits == candidate { return digits }
-        }
-        return nil
     }
 
     private static func applyText(_ transform: ClipTransform, to text: String) -> String? {
@@ -495,15 +467,4 @@ enum ClipTransform: String, CaseIterable, Equatable {
     ]
 
     private static let percentEncodingExpression = try? NSRegularExpression(pattern: "%[0-9A-Fa-f]{2}")
-
-    private static let codeTokenPattern = #"(?:(?<![0-9-])[0-9]{3}[ -][0-9]{3}(?![0-9-])|(?<![0-9])[0-9]{4,8}(?![0-9]))"#
-
-    private static let verificationCodeCandidateExpression = try? NSRegularExpression(pattern: codeTokenPattern)
-
-    private static let verificationCodeExpressions: [NSRegularExpression] = [
-        #"^\s*([0-9]{6}|[0-9]{3}[ -][0-9]{3}|[0-9]{8})\s*$"#,
-        #"\b(?:verification|security|confirmation|one[- ]time|login|authentication|2fa|otp|passcode)\b[^\r\n0-9]{0,32}("# + codeTokenPattern + #")"#,
-        #"("# + codeTokenPattern + #")[^\r\n0-9]{0,24}\b(?:verification|security|one[- ]time|login|2fa|otp|passcode)\b"#,
-        #"(?m)^\s*("# + codeTokenPattern + #")\s*$"#
-    ].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
 }

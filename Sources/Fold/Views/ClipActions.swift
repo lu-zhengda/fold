@@ -34,14 +34,7 @@ enum ClipActionBuilder {
         let verb = canInsert ? "Paste" : "Copy"
         var items: [ClipAction] = []
         if clip.isPrivate {
-            if clip.privateKind == .verificationCode {
-                items.append(ClipAction(
-                    title: "\(verb) Code Only",
-                    symbol: ClipTransform.verificationCode.symbol,
-                    key: "\r",
-                    modifiers: .option
-                ) { transform(.verificationCode) })
-            } else if clip.supportsPlainText {
+            if clip.supportsPlainText {
                 items.append(ClipAction(
                     title: "\(verb) as Plain Text",
                     symbol: ClipTransform.plainText.symbol,

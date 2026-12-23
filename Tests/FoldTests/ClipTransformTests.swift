@@ -88,25 +88,6 @@ final class ClipTransformTests: XCTestCase {
         XCTAssertNil(ClipTransform.markdownLink(url: "javascript:alert(1)", title: "Bad"))
     }
 
-    func testVerificationCodeExtractionHandlesCommonFormats() {
-        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "654321"), "654321")
-        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "008 901"), "008901")
-        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "412-890"), "412890")
-        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "12345678"), "12345678")
-        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "Your verification code is 842119."), "842119")
-        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "Code for login is 1234"), "1234")
-        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "987654 is your 2FA code"), "987654")
-        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "Your sign-in code:\n554433"), "554433")
-        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "Your OTP is 482913 - 10 minutes"), "482913")
-        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "Your OTP is 482 913 - 10 minutes"), "482913")
-        XCTAssertEqual(ClipTransform.extractVerificationCode(from: "Your verification code is 842119. Re-enter 842119."), "842119")
-
-        XCTAssertNil(ClipTransform.extractVerificationCode(from: "Your security code for card ending 4242 is 482913"))
-        XCTAssertNil(ClipTransform.extractVerificationCode(from: "Security alert 2024: your code is 482913"))
-        XCTAssertNil(ClipTransform.extractVerificationCode(from: "Your verification code is 123-456-789"))
-        XCTAssertNil(ClipTransform.extractVerificationCode(from: "Just a private note without digits"))
-    }
-
     func testTextTransformsAndContextualAvailability() throws {
         let jsonClip = sampleClip(preview: #"{"b":2,"a":1}"#)
         let jsonTransforms = ClipTransform.available(for: .text, text: jsonClip.preview)
@@ -383,27 +364,31 @@ final class ClipTransformTests: XCTestCase {
     }
 
     @MainActor
-    func testPrivateVerificationCodeRestoreRequiresAuthConcealsAndPreservesOriginal() async throws {
+    func testPrivateVerificationMessageUsesWholePlainTextForOptionReturn() async throws {
         let fixture = try SampleShelf()
         defer { fixture.finish() }
         let store = fixture.store
-        let message = "Your verification code is 842119."
+        let message = "Your verification code is 123 456 789."
         let clip = try fixture.copy(message)
         XCTAssertTrue(clip.isPrivate)
         XCTAssertEqual(clip.privateKind, .verificationCode)
-        XCTAssertEqual(clip.alternateTransform, .verificationCode)
+        let alternate = try XCTUnwrap(clip.alternateTransform)
+        XCTAssertEqual(alternate, .plainText)
         XCTAssertTrue(store.menuTransforms(for: clip).isEmpty)
+        XCTAssertNil(store.previewPayload(clip))
+        XCTAssertNil(store.linkURL(for: clip))
+        XCTAssertFalse(clip.canOpenExternally)
 
         fixture.board.clearContents()
         fixture.board.setString("Preserved", forType: .string)
-        XCTAssertFalse(store.restore(clip, transform: .verificationCode, authorizeFile: { _ in nil }))
+        XCTAssertFalse(store.restore(clip, transform: alternate, authorizeFile: { _ in nil }))
         XCTAssertEqual(fixture.board.string(forType: .string), "Preserved")
 
         let grant = await store.authorize(clip, reason: "Test")
-        XCTAssertTrue(store.restore(clip, grant: grant, transform: .verificationCode, authorizeFile: { _ in nil }))
-        XCTAssertEqual(fixture.board.string(forType: .string), "842119")
+        XCTAssertTrue(store.restore(clip, grant: grant, transform: alternate, authorizeFile: { _ in nil }))
+        XCTAssertEqual(fixture.board.string(forType: .string), message)
         XCTAssertTrue(fixture.board.types?.contains(Clipboard.concealedType) == true)
-        XCTAssertFalse(store.restore(clip, grant: grant, transform: .verificationCode, authorizeFile: { _ in nil }))
+        XCTAssertFalse(store.restore(clip, grant: grant, transform: alternate, authorizeFile: { _ in nil }))
 
         store.lockPrivateClips()
         XCTAssertNil(fixture.board.string(forType: .string))
@@ -411,16 +396,47 @@ final class ClipTransformTests: XCTestCase {
         let verifyGrant = await store.authorize(clip, reason: "Verify")
         let stored = try fixture.library.payload(for: clip.id, grant: verifyGrant)
         XCTAssertEqual(Clipboard.plainText(stored), message)
+    }
 
-        let ambiguous = try fixture.copy("Your security code for card ending 4242 is 482913")
-        XCTAssertTrue(ambiguous.isPrivate)
-        XCTAssertEqual(ambiguous.privateKind, .verificationCode)
-        fixture.board.clearContents()
-        fixture.board.setString("Untouched", forType: .string)
-        let ambiguousGrant = await store.authorize(ambiguous, reason: "Ambiguous")
-        XCTAssertFalse(store.restore(ambiguous, grant: ambiguousGrant, transform: .verificationCode, authorizeFile: { _ in nil }))
-        XCTAssertEqual(fixture.board.string(forType: .string), "Untouched")
-        XCTAssertEqual(store.notice, "Couldn’t find a verification code in this clip.")
+    @MainActor
+    func testPrivateVerificationMessageMenuHasNoEmptySections() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        store.destinationName = "Notes"
+        let clip = try fixture.copy("Your verification code is 842119.")
+        XCTAssertEqual(clip.privateKind, .verificationCode)
+
+        let size = CGSize(width: Metrics.panelWidth, height: Metrics.panelHeight)
+        let window = NSWindow(
+            contentRect: NSRect(origin: CGPoint(x: -10_000, y: -10_000), size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: HistorySplitView(store: store, canPaste: { true }).frame(width: size.width, height: size.height))
+        host.frame = NSRect(origin: .zero, size: size)
+        window.contentView = host
+        defer { window.close() }
+        window.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        window.layoutIfNeeded()
+
+        func rowAnchor(in view: NSView) -> ActionMenuAnchor.Anchor? {
+            if let anchor = view as? ActionMenuAnchor.Anchor, anchor.rowActions != nil { return anchor }
+            return view.subviews.lazy.compactMap { rowAnchor(in: $0) }.first
+        }
+
+        let anchor = try XCTUnwrap(rowAnchor(in: host))
+        let menu = anchor.makeMenu(try XCTUnwrap(anchor.rowActions)())
+        XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "-" : $0.title }, [
+            "Paste into Notes", "Copy Clip", "Paste as Plain Text",
+            "-", store.expanded ? "Collapse Preview" : "Preview", "Rename Clip…", "Reveal Temporarily", "Remove Protection…", "Lock Private Clips",
+            "-", "Add to Favorites", "Pinboards",
+            "-", "Delete Everywhere"
+        ])
+        XCTAssertTrue(menu.items.allSatisfy { $0.isSeparatorItem || $0.isEnabled })
     }
 
     @MainActor
@@ -573,7 +589,7 @@ final class ClipTransformTests: XCTestCase {
         var otpClip = sampleClip(preview: "Verification code")
         otpClip.privateKind = .verificationCode
         let otpActions = ClipActionBuilder.transformActions(for: otpClip, canInsert: true, transform: { _ in }, openItem: {})
-        XCTAssertEqual(otpActions.map(\.title), ["Paste Code Only"])
+        XCTAssertEqual(otpActions.map(\.title), ["Paste as Plain Text"])
 
         var passwordClip = sampleClip(preview: "Password")
         passwordClip.privateKind = .password

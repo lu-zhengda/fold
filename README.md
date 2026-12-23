@@ -39,7 +39,7 @@ Copy some text, a link, an image or a Finder item. If macOS asks, allow Fold to 
 | Find a clip | Type anywhere in the list, or press ⌘F |
 | Copy or paste to the named app | Return or double-click |
 | Copy only | ⌘C with a clip selected |
-| Use plain text, image text, file path, or verification code | ⌥Return |
+| Use plain text, image text, or file path | ⌥Return |
 | Open link in browser or reveal file in Finder | ⌘O |
 | Show or hide a larger preview | Space with the list focused |
 | Open clip actions | ⌘K or right-click a row |

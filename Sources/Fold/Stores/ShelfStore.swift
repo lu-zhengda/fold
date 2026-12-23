@@ -458,8 +458,6 @@ final class ShelfStore: ObservableObject {
                         switch activeTransform {
                         case .plainText:
                             message("This clip has no plain text.")
-                        case .verificationCode:
-                            message("Couldn’t find a verification code in this clip.")
                         default:
                             message("Couldn’t apply \(activeTransform.title.lowercased()) to this clip.")
                         }

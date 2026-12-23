@@ -29,6 +29,5 @@ Turn on **Settings → Capture → Search Text in Images**. Once recognition fin
 | Text or code | **Transform** offers applicable changes such as formatting JSON, sorting lines, changing case or decoding Base64. | Plain text |
 | HEX color | **Color As** offers RGB, HSL and SwiftUI values. | Plain text |
 | Finder items | **Reveal in Finder** (⌘O) shows available originals. | File paths, one per line |
-| Private verification message | **Code Only** requires authorization and uses the private clipboard timer. | Code only |
 
 [Back to the shelf shortcuts](../README.md#use-the-shelf)

@@ -118,6 +118,96 @@ final class CaptureWorkflowTests: XCTestCase {
         XCTAssertNil(store.previousClip)
     }
 
+    func testSkippedRevisionMakesPreviousUnknownEvenWhenNewestIsADuplicate() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let first = try fixture.copy("First")
+        let second = try fixture.copy("Second")
+        XCTAssertEqual(store.previousClip?.id, first.id)
+
+        fixture.board.clearContents()
+        fixture.board.setString("Unobserved", forType: .string)
+        let duplicate = try fixture.copy("Second")
+        XCTAssertEqual(duplicate.id, second.id)
+        XCTAssertNil(store.previousClip)
+        _ = try fixture.copy("Third")
+        XCTAssertEqual(store.previousClip?.id, second.id)
+
+        fixture.board.clearContents()
+        fixture.board.setString("Another missed copy", forType: .string)
+        let newest = try fixture.copy("Fourth")
+        XCTAssertNil(store.previousClip)
+        XCTAssertEqual(store.history.clips.map(\.preview), ["Fourth", "Third", "Second", "First"])
+        _ = try fixture.copy("Fifth")
+        XCTAssertEqual(store.previousClip?.id, newest.id)
+    }
+
+    func testCaptureBetweenClearAndWriteRetriesTheSameRevisionOnce() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let first = try fixture.copy("First")
+        fixture.board.clearContents()
+        store.capture(sourceName: "Editor", bundleID: "example.editor")
+        XCTAssertNil(store.previousClip)
+        let item = NSPasteboardItem()
+        item.setString("Confidential fixture", forType: .string)
+        item.setData(Data(), forType: Clipboard.concealedType)
+        XCTAssertTrue(fixture.board.writeObjects([item]))
+        store.capture(sourceName: "Browser", bundleID: "example.browser")
+        let latest = try XCTUnwrap(store.selected)
+        XCTAssertTrue(latest.isPrivate)
+        XCTAssertEqual(latest.source, "Editor")
+        XCTAssertFalse(latest.matches("Confidential fixture"))
+        XCTAssertEqual(store.previousClip?.id, first.id)
+
+        fixture.board.clearContents()
+        store.capture(source: nil)
+        store.capture(source: nil)
+        fixture.board.setString("Too late", forType: .string)
+        store.capture(source: nil)
+        XCTAssertEqual(store.history.clips.count, 2)
+        XCTAssertNil(store.previousClip)
+    }
+
+    func testPendingCopyCannotCrossPrivacyBoundaries() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let excluded = "example.excluded"
+        store.preferences.excludedApps[excluded] = "Excluded"
+        fixture.board.clearContents()
+        store.capture(sourceName: "Excluded", bundleID: excluded)
+        fixture.board.setString("Excluded at clear", forType: .string)
+        store.capture(source: nil)
+
+        fixture.board.clearContents()
+        store.capture(source: nil)
+        fixture.board.setString("Excluded at write", forType: .string)
+        store.capture(sourceName: "Excluded", bundleID: excluded)
+        store.capture(source: nil)
+
+        fixture.board.clearContents()
+        store.capture(source: nil)
+        store.paused = true
+        fixture.board.setString("Paused", forType: .string)
+        store.paused = false
+        store.capture(source: nil)
+
+        for initialSetting in [false, true] {
+            store.preferences.includePrivate = initialSetting
+            fixture.board.clearContents()
+            store.capture(source: nil)
+            store.preferences.includePrivate.toggle()
+            fixture.board.setString("Verification code 463902", forType: .string)
+            store.capture(source: nil)
+        }
+        XCTAssertTrue(store.history.clips.isEmpty)
+        _ = try fixture.copy("Next")
+        XCTAssertNil(store.previousClip)
+    }
+
     func testCaptureExclusionsTemporaryTypesAndPreferenceOptOut() throws {
         let fixture = try SampleShelf()
         defer { fixture.finish() }

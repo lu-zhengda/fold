@@ -52,6 +52,7 @@ final class ShelfStore: ObservableObject {
         didSet {
             lastChange = pasteboard.changeCount
             currentClipID = nil
+            pendingCopy = nil
             defaults.set(paused, forKey: "capturePaused")
             if !paused { resumeDate = nil; defaults.removeObject(forKey: "resumeDate") }
         }
@@ -82,6 +83,14 @@ final class ShelfStore: ObservableObject {
     private var nextPrune = Date.distantPast
     private var undoTask: Task<Void, Never>?
     private var lastChange: Int
+    private struct PendingCopy {
+        let sourceName: String
+        let bundleID: String?
+        let prior: UUID?
+        let includePrivate: Bool
+    }
+    private var pendingCopy: PendingCopy?
+    private var nextMaintenance = ContinuousClock.now
     private var timer: Timer?
     private var noticeID = UUID()
 
@@ -183,11 +192,19 @@ final class ShelfStore: ObservableObject {
             startupError = error.localizedDescription
             return
         }
-        let timer = Timer(timeInterval: 0.45, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.capture() }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
         }
+        timer.tolerance = 0.015
         self.timer = timer
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    /// Keep the fast idle path to a revision check. Refresh permission, pause and retention on a slower cadence.
+    private func poll() {
+        guard pendingCopy != nil || pasteboard.changeCount != lastChange || nextMaintenance <= .now else { return }
+        nextMaintenance = .now.advanced(by: .milliseconds(500))
+        capture()
     }
 
     func capture(source: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) {
@@ -200,24 +217,37 @@ final class ShelfStore: ObservableObject {
         let board = pasteboard
         let denied = board.accessBehavior == .alwaysDeny
         if captureDenied != denied { captureDenied = denied }
-        guard board.changeCount != lastChange else { return }
-        let prior = currentClipID
-        lastChange = board.changeCount
+        let revision = board.changeCount
+        let retry = revision == lastChange ? pendingCopy : nil
+        guard revision != lastChange || retry != nil else { return }
+        /// An unseen revision could have replaced the last known clip, even if this copy is a duplicate.
+        let prior = revision == (lastChange &+ 1) ? currentClipID : nil
+        lastChange = revision
         currentClipID = nil
+        pendingCopy = nil
         if captureDenied {
             noteCapture("denied")
             return
         }
         guard smokeLibrary != nil || !paused, let library else { return }
-        if let bundleID, smokeLibrary == nil, preferences.excludedApps[bundleID] != nil { return }
         let includePrivate = smokeLibrary != nil || preferences.includePrivate
-        guard let payload = Clipboard.read(board, includePrivate: includePrivate) else {
+        let copy = retry ?? PendingCopy(sourceName: sourceName, bundleID: bundleID, prior: prior, includePrivate: includePrivate)
+        let sources = [bundleID, retry?.bundleID].compactMap { $0 }
+        if smokeLibrary == nil, sources.contains(where: { preferences.excludedApps[$0] != nil }) { return }
+        /// A writer can clear the board and publish its items in the same revision, across two polls.
+        if retry == nil, board.types?.isEmpty == true {
+            pendingCopy = copy
+            return
+        }
+        let allowPrivate = includePrivate && copy.includePrivate
+        guard board.changeCount == revision, let payload = Clipboard.read(board, includePrivate: allowPrivate),
+              board.changeCount == revision else {
             noteCapture("unreadable")
             return
         }
         do {
-            guard let clip = try library.record(payload, source: sourceName, sourceBundleID: bundleID, includePrivate: includePrivate) else { return }
-            remember(clip.id, after: prior)
+            guard let clip = try library.record(payload, source: copy.sourceName, sourceBundleID: copy.bundleID, includePrivate: allowPrivate) else { return }
+            remember(clip.id, after: copy.prior)
             history = library.history
             if clip.kind == .image, !clip.isPrivate { updateRecognition() }
             noteCapture("recorded")
@@ -395,6 +425,7 @@ final class ShelfStore: ObservableObject {
                 return false
             }
             lastChange = pasteboard.changeCount
+            pendingCopy = nil
             remember(clip.id, after: prior)
             if clip.isPrivate { expiry.arm(seconds: preferences.clipboardSeconds) } else { expiry.cancel() }
             if updatedBookmarks { try library.savePayload(payload, for: clip.id) }

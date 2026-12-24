@@ -428,33 +428,28 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
 
     /// The shortcut only pastes. Recording starts from the shelf or the menu bar, so one press too many cannot start it.
     func handleStackShortcut() {
-        guard stackPasting || prepareStackPress() else { return }
-        if stackPasting || store.nextStackEntry != nil {
-            pasteFromStack()
-        } else if store.pasteStack.isRecording {
-            store.stopStackRecording()
-            feedback.show("Paste Stack stopped")
-        } else {
-            feedback.show("Paste Stack is empty.")
-        }
-    }
-
-    /// Records the latest copy first. An unfinished copy must not be overwritten.
-    private func prepareStackPress() -> Bool {
-        guard !choosingFile, !store.authenticating else { return false }
-        store.capture()
-        guard !store.copyPending else {
-            feedback.show("Clipboard changed. Try again.")
-            return false
-        }
-        return true
+        pasteFromStack()
     }
 
     /// Queues one paste of the given entry, or of whichever entry is next when its turn comes.
-    /// Presses made during a paste are held, so each press still pastes one clip in order.
     func pasteFromStack(entryID: UUID? = nil, plainText: Bool = false) {
-        guard stackPasting || prepareStackPress() else { return }
-        if stackPasting { store.capture() }
+        guard !choosingFile, stackPasting || !store.authenticating else { return }
+        /// Check even held presses now. A cut can finish on the same revision before the press runs.
+        store.capture()
+        guard !store.copyPending else {
+            feedback.show("Clipboard changed. Try again.")
+            return
+        }
+        guard store.nextStackEntry != nil else {
+            if stackPasting { return }
+            if store.pasteStack.isRecording {
+                store.stopStackRecording()
+                feedback.show("Paste Stack stopped")
+            } else {
+                feedback.show("Paste Stack is empty.")
+            }
+            return
+        }
         stackPresses.append(StackPress(
             entryID: entryID, plainText: plainText,
             app: allowsInsertion && system.isTrusted() ? stackDestinationApp : nil,
@@ -482,7 +477,10 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func waitUntilClipboardIsRead() async {
-        try? await Task.sleep(until: clipboardNeededUntil, clock: .continuous)
+        /// Paste Previous can extend the deadline when its destination becomes active.
+        while !Task.isCancelled, ContinuousClock.now < clipboardNeededUntil {
+            try? await Task.sleep(until: clipboardNeededUntil, clock: .continuous)
+        }
     }
 
     /// Returns what went wrong, if anything. The entry leaves the stack only once Command-V is posted.

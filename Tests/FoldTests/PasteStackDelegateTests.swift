@@ -167,6 +167,24 @@ final class PasteStackDelegateTests: XCTestCase {
         XCTAssertEqual(rig.queued, ["A"])
     }
 
+    func testPressDuringPreviousPasteDoesNotOutliveAnUnfinishedCut() async throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        try rig.queue(["A", "B"])
+        rig.press()
+        await rig.wait("first paste") { rig.pasted == ["A"] }
+        let revision = rig.board.clearContents()
+        rig.press()
+        XCTAssertEqual(rig.feedback.messages.last, "Clipboard changed. Try again.")
+        XCTAssertTrue(rig.board.setString("Cut text", forType: .string))
+        XCTAssertEqual(rig.board.changeCount, revision)
+        rig.store.capture(source: nil)
+        await rig.pause(FoldDelegate.readAllowance + .milliseconds(150))
+        XCTAssertEqual(rig.board.string(forType: .string), "Cut text")
+        XCTAssertEqual(rig.pasted, ["A"])
+        XCTAssertEqual(rig.queued, ["B"])
+    }
+
     func testRefusedAuthenticationKeepsThePrivateClipQueued() async throws {
         let rig = try StackRig()
         defer { rig.finish() }
@@ -248,6 +266,9 @@ final class PasteStackDelegateTests: XCTestCase {
         rig.delegate.pastePrevious()
         await rig.untilBoardHolds("Previous")
         rig.press()
+        await rig.untilBoardHolds("Queued")
+        let firstPost = try XCTUnwrap(rig.firstPost)
+        XCTAssertGreaterThanOrEqual(firstPost.duration(to: .now), FoldDelegate.readAllowance)
         await rig.wait("both pastes") { rig.pasted.count == 2 }
         XCTAssertEqual(rig.pasted, ["Previous", "Queued"])
 
@@ -352,6 +373,7 @@ private final class StackRig {
     var trusted = true
     var readDelay = Duration.milliseconds(20)
     private(set) var posts = 0
+    private(set) var firstPost: ContinuousClock.Instant?
     private(set) var pasted: [String] = []
 
     var store: ShelfStore { shelf.store }
@@ -373,6 +395,7 @@ private final class StackRig {
 
     private func receivePaste() -> Bool {
         guard postSucceeds else { return false }
+        if posts == 0 { firstPost = .now }
         posts += 1
         Task {
             try? await Task.sleep(for: readDelay)

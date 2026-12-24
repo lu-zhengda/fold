@@ -311,21 +311,21 @@ struct FoldSettingsView: View {
             }
             hairline
             labeledRow(symbol: "square.stack.3d.down.right", title: "Paste Stack") {
-                if store.preferences.stackShortcut != .stack {
-                    Button("Reset") {
-                        if GlobalShortcut.stack.conflicts(with: store.preferences.shelfShortcut)
-                            || GlobalShortcut.stack.conflicts(with: store.preferences.previousShortcut) {
-                            shortcutWarning = "Another Fold shortcut is using the default shortcut."
-                        } else {
-                            store.preferences.stackShortcut = .stack
-                            shortcutWarning = nil
-                        }
-                    }.buttonStyle(.plain)
-                }
-                if store.preferences.stackShortcut != nil {
-                    Button("Remove") { store.preferences.stackShortcut = nil; shortcutWarning = nil }.buttonStyle(.plain)
+                if let shortcut = store.preferences.stackShortcut, shortcut != .stack {
+                    Button("Reset", action: useDefaultStackShortcut).buttonStyle(.plain)
                 }
                 recorder(.stack)
+                Toggle("Paste Stack Shortcut", isOn: Binding(
+                    get: { store.preferences.stackShortcut != nil },
+                    set: { enabled in
+                        if enabled {
+                            useDefaultStackShortcut()
+                        } else {
+                            store.preferences.stackShortcut = nil
+                            shortcutWarning = nil
+                        }
+                    }
+                )).toggleStyle(.switch).labelsHidden()
             }
             if let shortcutWarning {
                 caption(shortcutWarning)
@@ -333,9 +333,13 @@ struct FoldSettingsView: View {
                 let name = !store.shortcutAvailable ? "Open Fold" : (!store.previousShortcutAvailable ? "Paste Previous" : "Paste Stack")
                 caption("\(name) is unavailable. Choose a shortcut that another app isn’t using.")
             } else {
-                caption("Paste Previous restores the clip you just replaced. Private clips still require authentication.")
+                caption("Paste Previous restores the clip you just replaced. Turn on the Paste Stack shortcut to paste the next queued clip from any app. Private clips still require authentication.")
             }
         }
+    }
+
+    private func useDefaultStackShortcut() {
+        shortcutWarning = store.preferences.useDefaultStackShortcut() ? nil : "Another Fold shortcut is using the default shortcut."
     }
 
     private func recorder(_ slot: ShortcutSlot) -> some View {

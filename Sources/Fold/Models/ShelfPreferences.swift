@@ -48,7 +48,8 @@ struct ShelfPreferences: Codable, Equatable {
     var recognizeText = true
     var shelfShortcut = GlobalShortcut.shelf
     var previousShortcut: GlobalShortcut?
-    var stackShortcut: GlobalShortcut? = GlobalShortcut.stack
+    /// Off until the person turns it on in Settings. A global shortcut takes the keys away from every other app.
+    var stackShortcut: GlobalShortcut?
     var stackOrder = PasteStackOrder.fifo
 
     private static let key = "shelfPreferences.v1"
@@ -64,7 +65,7 @@ struct ShelfPreferences: Codable, Equatable {
         case shelfShortcut
         case previousShortcut
         case stackShortcut
-        case stackShortcutDisabled
+        case stackShortcutEnabled
         case stackOrder
     }
 
@@ -81,16 +82,10 @@ struct ShelfPreferences: Codable, Equatable {
         recognizeText = try container.decodeIfPresent(Bool.self, forKey: .recognizeText) ?? true
         shelfShortcut = try container.decodeIfPresent(GlobalShortcut.self, forKey: .shelfShortcut) ?? .shelf
         previousShortcut = try container.decodeIfPresent(GlobalShortcut.self, forKey: .previousShortcut)
-        let stackDisabled = try container.decodeIfPresent(Bool.self, forKey: .stackShortcutDisabled) ?? false
-        if let decoded = try container.decodeIfPresent(GlobalShortcut.self, forKey: .stackShortcut) {
-            stackShortcut = decoded
-        } else if stackDisabled {
-            stackShortcut = nil
-        } else if shelfShortcut == .stack || previousShortcut == .stack {
-            stackShortcut = nil
-        } else {
-            stackShortcut = .stack
-        }
+        /// Fold 3.1.0 saved its default shortcut without being asked. Only a shortcut the person recorded there counts as a choice.
+        let saved = try container.decodeIfPresent(GlobalShortcut.self, forKey: .stackShortcut)
+        let enabled = try container.decodeIfPresent(Bool.self, forKey: .stackShortcutEnabled) ?? (saved != .stack)
+        stackShortcut = enabled ? saved : nil
         stackOrder = try container.decodeIfPresent(PasteStackOrder.self, forKey: .stackOrder) ?? .fifo
     }
 
@@ -106,8 +101,15 @@ struct ShelfPreferences: Codable, Equatable {
         try container.encode(shelfShortcut, forKey: .shelfShortcut)
         try container.encodeIfPresent(previousShortcut, forKey: .previousShortcut)
         try container.encodeIfPresent(stackShortcut, forKey: .stackShortcut)
-        try container.encode(stackShortcut == nil, forKey: .stackShortcutDisabled)
+        try container.encode(stackShortcut != nil, forKey: .stackShortcutEnabled)
         try container.encode(stackOrder, forKey: .stackOrder)
+    }
+
+    /// Turns the Paste Stack shortcut on with its default keys. Refuses when another Fold shortcut already uses them.
+    mutating func useDefaultStackShortcut() -> Bool {
+        guard !GlobalShortcut.stack.conflicts(with: shelfShortcut), !GlobalShortcut.stack.conflicts(with: previousShortcut) else { return false }
+        stackShortcut = .stack
+        return true
     }
 
     static func load(from defaults: UserDefaults) -> ShelfPreferences {

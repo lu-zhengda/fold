@@ -117,6 +117,49 @@ final class PasteStackTests: XCTestCase {
         XCTAssertEqual(reloadedCustom.stackShortcut, custom)
     }
 
+    func testStackEntriesFollowStackAndHistoryChanges() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let first = try fixture.copy("First field")
+        let second = try fixture.copy("Second field")
+        XCTAssertTrue(store.stackEntries.isEmpty)
+
+        store.enqueueInStack(first)
+        store.enqueueInStack(second)
+        XCTAssertEqual(store.stackEntries.map(\.clip.preview), ["First field", "Second field"])
+        store.toggleStackOrder()
+        XCTAssertEqual(store.stackEntries.map(\.clip.preview), ["Second field", "First field"])
+        store.moveStackEntry(entryID: try XCTUnwrap(store.nextStackEntry).id, by: 1)
+        XCTAssertEqual(store.stackEntries.map(\.clip.preview), ["First field", "Second field"])
+
+        store.change { history in
+            for index in history.clips.indices where history.clips[index].id == first.id { history.clips[index].preview = "Edited field" }
+        }
+        XCTAssertEqual(store.nextStackEntry?.clip.preview, "Edited field", "a queued clip shows its latest edit")
+        store.change { history in history.clips.removeAll { $0.id == first.id } }
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [second.id])
+        store.clearStack()
+        XCTAssertTrue(store.stackEntries.isEmpty)
+    }
+
+    /// The panel reads the queue about a dozen times per render. Before the queue was cached, every read indexed all of history.
+    func testReadingStackEntriesDoesNotScanHistory() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let clips = (0..<20_000).map { sampleClip(preview: "Clip \($0)") }
+        store.change { $0.clips = clips }
+        for clip in clips.suffix(10) { XCTAssertNotNil(store.enqueueInStack(clip)) }
+
+        var read = 0
+        let elapsed = ContinuousClock().measure {
+            for _ in 0..<1_000 { read += store.stackEntries.count }
+        }
+        XCTAssertEqual(read, 10_000)
+        XCTAssertLessThan(elapsed, .seconds(1), "1,000 reads took seconds when each one scanned 20,000 clips")
+    }
+
     func testRecordingWorkflowFIFOAndLIFODuplicatesAndNoSelfCaptureLoop() throws {
         let fixture = try SampleShelf()
         defer { fixture.finish() }

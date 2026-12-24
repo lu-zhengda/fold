@@ -5,7 +5,7 @@ import SwiftUI
 struct ShortcutRecorder: NSViewRepresentable {
     let label: String
     let shortcut: GlobalShortcut?
-    let conflict: GlobalShortcut?
+    let conflicts: [GlobalShortcut]
     let apply: (GlobalShortcut) -> Void
     let changed: (Bool) -> Void
     let warn: (String?) -> Void
@@ -72,7 +72,7 @@ struct ShortcutRecorder: NSViewRepresentable {
                 recorder?.warn("Use Control, Option or Shift-Command with a letter or number. Escape cancels.")
                 return
             }
-            guard !shortcut.conflicts(with: recorder?.conflict) else {
+            guard !(recorder?.conflicts.contains(where: { shortcut.conflicts(with: $0) }) ?? false) else {
                 recorder?.warn("Fold already uses this shortcut. Choose another combination.")
                 return
             }

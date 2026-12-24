@@ -15,6 +15,7 @@ final class ShelfStore: ObservableObject {
                 defaults.set(true, forKey: "hasCaptured")
             }
             searchIndex.update(history.clips)
+            pruneStack()
             unpinnedCount = HistoryStats.unpinnedCount(history)
             refreshResults()
         }
@@ -31,8 +32,13 @@ final class ShelfStore: ObservableObject {
     @Published var captureDenied = false
     @Published var shortcutAvailable = true
     @Published var previousShortcutAvailable = true
+    @Published var stackShortcutAvailable = true
     @Published var recordingShortcut = false
     @Published var actionMenuOpen = false
+    @Published private(set) var pasteStack = PasteStack()
+    /// Shown in the Paste Stack panel until the next paste, recording or close.
+    @Published private(set) var stackNotice: String?
+    private var removingByHand = false
     @Published private(set) var startupError: String?
     @Published private(set) var revealed: RevealedClip?
     @Published private(set) var authenticating = false
@@ -45,6 +51,7 @@ final class ShelfStore: ObservableObject {
             if preferences.retentionDays != oldValue.retentionDays { pruneByAge() }
             if preferences.recognizeText != oldValue.recognizeText { updateRecognition() }
             if preferences.compact != oldValue.compact { previewID = nil; expanded = false; conceal() }
+            if preferences.stackOrder != oldValue.stackOrder { pasteStack.order = preferences.stackOrder }
         }
     }
     @Published private(set) var resumeDate: Date?
@@ -53,6 +60,7 @@ final class ShelfStore: ObservableObject {
             lastChange = pasteboard.changeCount
             currentClipID = nil
             pendingCopy = nil
+            if paused && pasteStack.isRecording { pasteStack.isRecording = false }
             defaults.set(paused, forKey: "capturePaused")
             if !paused { resumeDate = nil; defaults.removeObject(forKey: "resumeDate") }
         }
@@ -89,6 +97,7 @@ final class ShelfStore: ObservableObject {
         let prior: UUID?
         let deadline: ContinuousClock.Instant
         var includePrivate = true
+        var enqueueInStack = false
     }
     private var pendingCopy: PendingCopy?
     private var nextMaintenance = ContinuousClock.now
@@ -105,6 +114,7 @@ final class ShelfStore: ObservableObject {
         hasCaptured = defaults.bool(forKey: "hasCaptured")
         paused = defaults.bool(forKey: "capturePaused")
         resumeDate = defaults.object(forKey: "resumeDate") as? Date
+        pasteStack.order = preferences.stackOrder
     }
 
     convenience init(library: Library, pasteboard: NSPasteboard = .general, defaults: UserDefaults = .standard, session: PrivateSession? = nil) {
@@ -123,6 +133,8 @@ final class ShelfStore: ObservableObject {
     var selected: Clip? { visible.first { $0.id == selection } ?? visible.first }
     var currentRevision: Int { pasteboard.changeCount }
     var isCompact: Bool { preferences.compact && !expanded }
+    /// A writer has cleared the pasteboard but not filled it yet.
+    var copyPending: Bool { pendingCopy != nil }
 
     var previousClip: Clip? {
         guard !paused, lastChange == pasteboard.changeCount, let currentClipID, let previousClipID,
@@ -235,8 +247,10 @@ final class ShelfStore: ObservableObject {
         if smokeLibrary == nil, sources.contains(where: { preferences.excludedApps[$0] != nil }) { return }
         /// Paste Previous can open the shelf and sample twice before a writer finishes the same revision.
         var copy = retry ?? PendingCopy(sourceName: sourceName, bundleID: bundleID, prior: prior,
-                                        deadline: now.advanced(by: .milliseconds(100)))
+                                        deadline: now.advanced(by: .milliseconds(100)),
+                                        enqueueInStack: smokeLibrary == nil && pasteStack.isRecording)
         if smokeLibrary == nil, !preferences.includePrivate { copy.includePrivate = false }
+        if smokeLibrary == nil, !pasteStack.isRecording { copy.enqueueInStack = false }
         if now < copy.deadline, board.types?.isEmpty == true {
             pendingCopy = copy
             return
@@ -250,6 +264,7 @@ final class ShelfStore: ObservableObject {
             guard let clip = try library.record(payload, source: copy.sourceName, sourceBundleID: copy.bundleID, includePrivate: copy.includePrivate) else { return }
             remember(clip.id, after: copy.prior)
             history = library.history
+            if copy.enqueueInStack && smokeLibrary == nil { enqueueInStack(clip.id) }
             if clip.kind == .image, !clip.isPrivate { updateRecognition() }
             noteCapture("recorded")
         } catch {
@@ -515,7 +530,7 @@ final class ShelfStore: ObservableObject {
     func clearUnpinned(_ scope: ClearScope? = nil) {
         undoTask?.cancel()
         undoItem = nil
-        change { $0.clips.removeAll { $0.boards.isEmpty && (scope?.includes($0) ?? true) } }
+        removeByHand { $0.clips.removeAll { $0.boards.isEmpty && (scope?.includes($0) ?? true) } }
         if let currentClipID, !history.clips.contains(where: { $0.id == currentClipID }) {
             self.currentClipID = nil
             expiry.clear()
@@ -623,7 +638,7 @@ final class ShelfStore: ObservableObject {
         let cards = visible
         let wasSelected = selected?.id == clip.id
         let snapshot = library?.deletionSnapshot(clip.id)
-        change { $0.clips.removeAll { $0.id == clip.id } }
+        removeByHand { $0.clips.removeAll { $0.id == clip.id } }
         guard !history.clips.contains(where: { $0.id == clip.id }) else { return }
         if currentClipID == clip.id { currentClipID = nil; expiry.clear() }
         undoTask?.cancel()
@@ -657,5 +672,108 @@ final class ShelfStore: ObservableObject {
             guard self?.noticeID == id else { return }
             self?.notice = nil
         }
+    }
+
+    // MARK: - Paste Stack
+
+    struct ResolvedStackEntry: Identifiable, Equatable {
+        let entry: PasteStackEntry
+        let clip: Clip
+        var id: UUID { entry.id }
+    }
+
+    var stackEntries: [ResolvedStackEntry] {
+        let byID = Dictionary(uniqueKeysWithValues: history.clips.map { ($0.id, $0) })
+        return pasteStack.orderedEntries.compactMap { entry in
+            guard let clip = byID[entry.clipID] else { return nil }
+            return ResolvedStackEntry(entry: entry, clip: clip)
+        }
+    }
+
+    var nextStackEntry: ResolvedStackEntry? {
+        stackEntries.first
+    }
+
+    func stackPosition(for clip: Clip) -> Int? {
+        pasteStack.nextPosition(of: clip.id)
+    }
+
+    @discardableResult
+    func startStackRecording() -> Bool {
+        guard !paused else {
+            message("Resume capture to record a Paste Stack.")
+            return false
+        }
+        stackNotice = nil
+        pasteStack.isRecording = true
+        return true
+    }
+
+    func stopStackRecording() {
+        pasteStack.isRecording = false
+    }
+
+    @discardableResult
+    func toggleStackRecording() -> Bool {
+        if pasteStack.isRecording {
+            stopStackRecording()
+            return false
+        }
+        return startStackRecording()
+    }
+
+    @discardableResult
+    func enqueueInStack(_ clip: Clip) -> PasteStackEntry? {
+        guard history.clips.contains(where: { $0.id == clip.id }) else { return nil }
+        return enqueueInStack(clip.id)
+    }
+
+    @discardableResult
+    private func enqueueInStack(_ clipID: UUID) -> PasteStackEntry? {
+        guard let entry = pasteStack.enqueue(clipID) else {
+            stackNotice = "Paste Stack is full. Clip not added."
+            return nil
+        }
+        return entry
+    }
+
+    /// Drops entries whose clip is gone. Says so unless the person removed the clip themselves.
+    private func pruneStack() {
+        let dropped = pasteStack.prune(validClipIDs: Set(history.clips.map(\.id)))
+        guard dropped > 0, !removingByHand else { return }
+        stackNotice = dropped == 1 ? "1 queued clip was removed from history." : "\(dropped) queued clips were removed from history."
+    }
+
+    private func removeByHand(_ edit: (inout History) -> Void) {
+        let wasQueued = pasteStack.count > 0
+        removingByHand = true
+        change(edit)
+        removingByHand = false
+        if wasQueued && pasteStack.entries.isEmpty { pasteStack.isRecording = false }
+    }
+
+    func removeFromStack(entryID: UUID) {
+        stackNotice = nil
+        pasteStack.remove(entryID: entryID)
+    }
+
+    @discardableResult
+    func consumeStackEntry(entryID: UUID) -> PasteStackEntry? {
+        stackNotice = nil
+        return pasteStack.consume(entryID: entryID)
+    }
+
+    func moveStackEntry(entryID: UUID, by delta: Int) {
+        pasteStack.move(entryID: entryID, by: delta)
+    }
+
+    func toggleStackOrder() {
+        pasteStack.toggleOrder()
+        preferences.stackOrder = pasteStack.order
+    }
+
+    func clearStack() {
+        stackNotice = nil
+        pasteStack.clear()
     }
 }

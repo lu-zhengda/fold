@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A nonactivating acknowledgement that contains no clipboard text.
 @MainActor
-final class ClipboardFeedback {
+class ClipboardFeedback {
     private var panel: NSPanel?
     private var dismiss: Task<Void, Never>?
 

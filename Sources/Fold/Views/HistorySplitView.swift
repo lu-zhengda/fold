@@ -46,12 +46,14 @@ struct HistorySplitView: View {
     var use: (Clip) -> Void = { _ in }
     var copy: (Clip) -> Void = { _ in }
     var plainText: (Clip) -> Void = { _ in }
+    var pasteStackNext: () -> Void = {}
     var dismiss: () -> Void = {}
     var openSettings: () -> Void = {}
     var showSettingsPage: (SettingsPage) -> Void = { _ in }
     var canPaste: () -> Bool = { false }
     var interactive = true
     var showsCardFill = true
+    var solid = false
     var frameStore: FrameStore? = nil
     var panelDismissal: PanelDismissal? = nil
     @Environment(\.colorScheme) private var scheme
@@ -135,7 +137,7 @@ struct HistorySplitView: View {
             guard hoverRequest.token > 0, let clipID = hoverRequest.clipID else { return }
             showHover(clipID)
         }
-        .panelGlass()
+        .panelGlass(solid: solid)
         .mask(RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))
         .background { if interactive { PanelCorners() } }
         .background {
@@ -267,6 +269,43 @@ struct HistorySplitView: View {
                 .background { ActionMenuAnchor(presented: $store.actionMenuOpen, actions: actions(clip)) }
                 .accessibilityHint("Command K")
         }
+        HeaderIcon(
+            symbol: store.pasteStack.isActive ? "square.stack.3d.down.right.fill" : "square.stack.3d.down.right",
+            tint: store.pasteStack.isRecording ? StatusInk.attention(scheme) : (store.pasteStack.count > 0 ? SolidAccent.fill : nil),
+            label: store.pasteStack.isRecording ? "Stop Paste Stack" : "Paste Stack"
+        ) {
+            guard interactive else { return }
+            _ = store.toggleStackRecording()
+        }
+        .overlay(alignment: .topTrailing) {
+            if store.pasteStack.count > 0 {
+                Text("\(store.pasteStack.count)")
+                    .font(.system(size: 9, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: 14, minHeight: 14)
+                    .background(Capsule().fill(SolidAccent.fill))
+                    .offset(x: 3, y: -2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .contextMenu {
+            if store.pasteStack.count > 0 {
+                Button("Paste Next (\(store.pasteStack.count))", action: pasteStackNext)
+            }
+            Button(store.pasteStack.isRecording ? "Stop Recording" : "Record Copies") {
+                _ = store.toggleStackRecording()
+            }
+            Button("Switch to \(store.pasteStack.order.toggled.title)") {
+                store.toggleStackOrder()
+            }
+            if store.pasteStack.isActive {
+                Divider()
+                Button("Clear Paste Stack", role: .destructive) { store.clearStack() }
+            }
+        }
+        .reportFrame("stack")
         HeaderIcon(symbol: store.paused ? "play.fill" : "pause.fill", tint: store.paused ? StatusInk.attention(scheme) : nil, label: store.paused ? "Resume Capture" : "Pause Capture") {
             guard interactive else { return }
             store.paused.toggle()
@@ -302,7 +341,7 @@ struct HistorySplitView: View {
         } else if store.paused && !store.history.clips.isEmpty {
             let label = store.resumeDate.map { "Capture paused until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Clipboard capture is paused."
             banner(label, symbol: "pause.circle") { Button("Resume") { store.paused = false } }
-        } else if !store.shortcutAvailable || !store.previousShortcutAvailable {
+        } else if !store.shortcutAvailable || !store.previousShortcutAvailable || !store.stackShortcutAvailable {
             banner("A shortcut is in use by another app.", symbol: "exclamationmark.circle") {
                 Button("Change Shortcut…") { showSettingsPage(.general) }
             }
@@ -458,7 +497,8 @@ struct HistorySplitView: View {
             hovered: hoveredID == clip.id,
             pressed: pressedID == clip.id,
             search: interactive ? ClipQuery(store.query) : ClipQuery(""),
-            repeated: store.repeatedTitles.contains(clip.listTitle)
+            repeated: store.repeatedTitles.contains(clip.listTitle),
+            stackIndex: interactive ? store.stackPosition(for: clip) : nil
         )
         return row.modifier(RowInteractions(
             clipID: clip.id,
@@ -479,6 +519,7 @@ struct HistorySplitView: View {
         .accessibilityAction(named: "Copy Only") { copy(clip) }
         .accessibilityAction(named: "Preview") { store.togglePreview(for: clip) }
         .accessibilityAction(named: "Favorite") { store.toggle(clip, on: .favorites) }
+        .accessibilityAction(named: "Add to Paste Stack") { store.enqueueInStack(clip) }
         .accessibilityAction(named: "Rename") { beginRename(clip) }
         .accessibilityAction(named: "Actions") { store.selection = clip.id; store.actionMenuOpen = true }
         .accessibilityAction(named: "Delete Everywhere") { store.delete(clip) }
@@ -496,6 +537,9 @@ struct HistorySplitView: View {
                 plainText(clip)
             })
         }
+        items.append(ClipAction(title: "Add to Paste Stack", symbol: "text.badge.plus", key: "s") {
+            store.enqueueInStack(clip)
+        })
         let previewTitle = store.expanded ? "Collapse Preview" : "Preview"
         items.append(ClipAction(title: previewTitle, symbol: "sidebar.right", key: " ", modifiers: [], group: true) { store.togglePreview(for: clip) })
         items.append(ClipAction(title: "Rename Clip…", symbol: "pencil") { beginRename(clip) })

@@ -69,10 +69,17 @@ final class PasteStackTests: XCTestCase {
         XCTAssertEqual(PasteStackOrder.allCases.map(\.title), ["Oldest First", "Newest First"])
     }
 
-    func testPreferencesDecodeLegacyPlistAndPersistStackShortcutRemoval() throws {
+    func testStackShortcutIsOffUntilThePersonTurnsItOn() throws {
         let suite = "local.fold.test.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        func reload(_ saved: some Encodable) throws -> ShelfPreferences {
+            defaults.set(try PropertyListEncoder().encode(saved), forKey: "shelfPreferences.v1")
+            return ShelfPreferences.load(from: defaults)
+        }
+
+        XCTAssertNil(ShelfPreferences().stackShortcut)
+        XCTAssertNil(ShelfPreferences.load(from: defaults).stackShortcut, "a new install registers no Paste Stack shortcut")
 
         struct LegacyPreferences: Encodable {
             var includePrivate = false
@@ -85,36 +92,83 @@ final class PasteStackTests: XCTestCase {
             var shelfShortcut = GlobalShortcut.shelf
             var previousShortcut: GlobalShortcut?
         }
-
-        let legacyData = try PropertyListEncoder().encode(LegacyPreferences())
-        defaults.set(legacyData, forKey: "shelfPreferences.v1")
-        let upgraded = ShelfPreferences.load(from: defaults)
+        let upgraded = try reload(LegacyPreferences())
         XCTAssertEqual(upgraded.includePrivate, false)
         XCTAssertEqual(upgraded.retentionDays, 7)
         XCTAssertEqual(upgraded.excludedApps, ["com.example.vault": "Vault"])
         XCTAssertEqual(upgraded.compact, true)
-        XCTAssertEqual(upgraded.stackShortcut, .stack)
+        XCTAssertNil(upgraded.stackShortcut, "upgrading from before Paste Stack adds no shortcut")
         XCTAssertEqual(upgraded.stackOrder, .fifo)
 
-        let conflictingLegacy = try PropertyListEncoder().encode(LegacyPreferences(previousShortcut: .stack))
-        defaults.set(conflictingLegacy, forKey: "shelfPreferences.v1")
-        let upgradedConflict = ShelfPreferences.load(from: defaults)
-        XCTAssertEqual(upgradedConflict.previousShortcut, .stack)
-        XCTAssertNil(upgradedConflict.stackShortcut)
+        /// What Fold 3.1.0 wrote once any preference changed.
+        struct ShippedPreferences: Encodable {
+            var stackShortcut: GlobalShortcut?
+            var stackShortcutDisabled = false
+        }
+        let custom = GlobalShortcut(code: UInt16(kVK_ANSI_S), modifiers: UInt32(controlKey | optionKey), key: "S")
+        XCTAssertNil(try reload(ShippedPreferences(stackShortcut: .stack)).stackShortcut, "the default 3.1.0 turned on by itself is not a choice")
+        XCTAssertNil(try reload(ShippedPreferences(stackShortcutDisabled: true)).stackShortcut)
+        XCTAssertEqual(try reload(ShippedPreferences(stackShortcut: custom)).stackShortcut, custom, "a shortcut recorded in 3.1.0 stays")
 
         var edited = ShelfPreferences()
-        edited.stackShortcut = nil
+        XCTAssertTrue(edited.useDefaultStackShortcut())
         edited.stackOrder = .lifo
-        edited.save(to: defaults)
-        let reloadedRemoved = ShelfPreferences.load(from: defaults)
-        XCTAssertNil(reloadedRemoved.stackShortcut)
-        XCTAssertEqual(reloadedRemoved.stackOrder, .lifo)
+        let enabled = try reload(edited)
+        XCTAssertEqual(enabled.stackShortcut, .stack, "turning it on survives a relaunch")
+        XCTAssertEqual(enabled.stackOrder, .lifo)
 
-        let custom = GlobalShortcut(code: UInt16(kVK_ANSI_S), modifiers: UInt32(controlKey | optionKey), key: "S")
         edited.stackShortcut = custom
-        edited.save(to: defaults)
-        let reloadedCustom = ShelfPreferences.load(from: defaults)
-        XCTAssertEqual(reloadedCustom.stackShortcut, custom)
+        XCTAssertEqual(try reload(edited).stackShortcut, custom)
+        edited.stackShortcut = nil
+        XCTAssertNil(try reload(edited).stackShortcut, "turning it off survives a relaunch")
+
+        var taken = ShelfPreferences()
+        taken.previousShortcut = GlobalShortcut(code: GlobalShortcut.stack.code, modifiers: GlobalShortcut.stack.modifiers, key: "М")
+        XCTAssertFalse(taken.useDefaultStackShortcut(), "the same keys under another label still conflict")
+        XCTAssertNil(taken.stackShortcut)
+    }
+
+    func testStackEntriesFollowStackAndHistoryChanges() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let first = try fixture.copy("First field")
+        let second = try fixture.copy("Second field")
+        XCTAssertTrue(store.stackEntries.isEmpty)
+
+        store.enqueueInStack(first)
+        store.enqueueInStack(second)
+        XCTAssertEqual(store.stackEntries.map(\.clip.preview), ["First field", "Second field"])
+        store.toggleStackOrder()
+        XCTAssertEqual(store.stackEntries.map(\.clip.preview), ["Second field", "First field"])
+        store.moveStackEntry(entryID: try XCTUnwrap(store.nextStackEntry).id, by: 1)
+        XCTAssertEqual(store.stackEntries.map(\.clip.preview), ["First field", "Second field"])
+
+        store.change { history in
+            for index in history.clips.indices where history.clips[index].id == first.id { history.clips[index].preview = "Edited field" }
+        }
+        XCTAssertEqual(store.nextStackEntry?.clip.preview, "Edited field", "a queued clip shows its latest edit")
+        store.change { history in history.clips.removeAll { $0.id == first.id } }
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [second.id])
+        store.clearStack()
+        XCTAssertTrue(store.stackEntries.isEmpty)
+    }
+
+    /// The panel reads the queue about a dozen times per render. Before the queue was cached, every read indexed all of history.
+    func testReadingStackEntriesDoesNotScanHistory() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let clips = (0..<20_000).map { sampleClip(preview: "Clip \($0)") }
+        store.change { $0.clips = clips }
+        for clip in clips.suffix(10) { XCTAssertNotNil(store.enqueueInStack(clip)) }
+
+        var read = 0
+        let elapsed = ContinuousClock().measure {
+            for _ in 0..<1_000 { read += store.stackEntries.count }
+        }
+        XCTAssertEqual(read, 10_000)
+        XCTAssertLessThan(elapsed, .seconds(1), "1,000 reads took seconds when each one scanned 20,000 clips")
     }
 
     func testRecordingWorkflowFIFOAndLIFODuplicatesAndNoSelfCaptureLoop() throws {

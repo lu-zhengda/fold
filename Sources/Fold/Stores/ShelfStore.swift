@@ -35,7 +35,9 @@ final class ShelfStore: ObservableObject {
     @Published var stackShortcutAvailable = true
     @Published var recordingShortcut = false
     @Published var actionMenuOpen = false
-    @Published private(set) var pasteStack = PasteStack()
+    @Published private(set) var pasteStack = PasteStack() { didSet { resolveStack() } }
+    /// Queued clips in paste order. Resolved when the stack or history changes, so drawing the panel never scans history.
+    private(set) var stackEntries: [ResolvedStackEntry] = []
     /// Shown in the Paste Stack panel until the next paste, recording or close.
     @Published private(set) var stackNotice: String?
     private var removingByHand = false
@@ -682,11 +684,22 @@ final class ShelfStore: ObservableObject {
         var id: UUID { entry.id }
     }
 
-    var stackEntries: [ResolvedStackEntry] {
-        let byID = Dictionary(uniqueKeysWithValues: history.clips.map { ($0.id, $0) })
-        return pasteStack.orderedEntries.compactMap { entry in
-            guard let clip = byID[entry.clipID] else { return nil }
-            return ResolvedStackEntry(entry: entry, clip: clip)
+    /// Looks up only the queued clips and stops once it has them all.
+    private func queuedClips() -> [UUID: Clip] {
+        let queued = Set(pasteStack.entries.map(\.clipID))
+        var clips: [UUID: Clip] = [:]
+        guard !queued.isEmpty else { return clips }
+        for clip in history.clips where queued.contains(clip.id) {
+            clips[clip.id] = clip
+            if clips.count == queued.count { break }
+        }
+        return clips
+    }
+
+    private func resolveStack() {
+        let clips = queuedClips()
+        stackEntries = pasteStack.orderedEntries.compactMap { entry in
+            clips[entry.clipID].map { ResolvedStackEntry(entry: entry, clip: $0) }
         }
     }
 
@@ -739,7 +752,9 @@ final class ShelfStore: ObservableObject {
 
     /// Drops entries whose clip is gone. Says so unless the person removed the clip themselves.
     private func pruneStack() {
-        let dropped = pasteStack.prune(validClipIDs: Set(history.clips.map(\.id)))
+        guard !pasteStack.entries.isEmpty else { return }
+        /// Writing to the stack also resolves it again, so queued clips pick up their edits.
+        let dropped = pasteStack.prune(validClipIDs: Set(queuedClips().keys))
         guard dropped > 0, !removingByHand else { return }
         stackNotice = dropped == 1 ? "1 queued clip was removed from history." : "\(dropped) queued clips were removed from history."
     }

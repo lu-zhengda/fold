@@ -18,6 +18,7 @@ enum ShelfShortcut: Equatable {
     case paste
     case plainText
     case actions
+    case openItem
     case enqueueStack
     case undo
     case insert(String)
@@ -55,6 +56,8 @@ enum ShelfShortcuts {
                 return .focusSearch
             case "k":
                 return keypress.previewOpen ? nil : .actions
+            case "o":
+                return keypress.editing || keypress.previewOpen ? nil : .openItem
             case "s":
                 return keypress.previewOpen ? nil : .enqueueStack
             case "z":
@@ -107,7 +110,7 @@ enum ShelfShortcuts {
         switch shortcut {
         case .move, .insert, .clearSearch, .hide, .resignFocus:
             return true
-        case .quit, .newPinboard, .settings, .favorite, .copy, .focusSearch, .board, .delete, .paste, .plainText, .preview, .actions, .enqueueStack, .undo:
+        case .quit, .newPinboard, .settings, .favorite, .copy, .focusSearch, .board, .delete, .paste, .plainText, .preview, .actions, .openItem, .enqueueStack, .undo:
             return false
         }
     }

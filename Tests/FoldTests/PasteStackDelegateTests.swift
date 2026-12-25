@@ -343,6 +343,36 @@ final class PasteStackDelegateTests: XCTestCase {
         XCTAssertNil(rig.delegate.handle(event))
         XCTAssertEqual(rig.store.stackEntries.map(\.clip.id), [clip.id])
     }
+
+    func testCommandOWaitsForTheStackToFinishPasting() async throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        let file = rig.shelf.folder.appendingPathComponent("missing.txt")
+        try Data("a".utf8).write(to: file)
+        XCTAssertTrue(Clipboard.write(FileClips.capture([file]), to: rig.board))
+        rig.store.capture(source: nil)
+        try FileManager.default.removeItem(at: file)
+        let files = try XCTUnwrap(rig.store.history.clips.first { $0.kind == .files })
+        try rig.queue(["A"])
+        rig.press()
+        await rig.wait("Command-V") { rig.posts == 1 }
+        let panel = try XCTUnwrap(rig.delegate.panel)
+        panel.setFrame(NSRect(x: -20_000, y: -20_000, width: Metrics.panelWidth, height: Metrics.panelHeight), display: false)
+        panel.orderBack(nil)
+        defer { panel.orderOut(nil) }
+        rig.store.selection = files.id
+        let event = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: panel.windowNumber,
+            context: nil, characters: "o", charactersIgnoringModifiers: "o", isARepeat: false, keyCode: UInt16(kVK_ANSI_O)
+        ))
+        XCTAssertNil(rig.delegate.handle(event))
+        XCTAssertEqual(rig.feedback.messages.last, "Paste Stack is still pasting. Try again.")
+        XCTAssertTrue(panel.isVisible)
+        await rig.wait("paste finishes untouched") { rig.pasted == ["A"] }
+        await rig.pause(.milliseconds(700))
+        XCTAssertNil(rig.delegate.handle(event))
+        XCTAssertEqual(rig.store.notice, "The original file is unavailable.")
+    }
 }
 
 private final class FakeApp: NSRunningApplication, @unchecked Sendable {

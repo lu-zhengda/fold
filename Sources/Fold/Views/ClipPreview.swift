@@ -11,6 +11,8 @@ struct ClipCard: View {
     var privatePayload: Payload?
     var verifying = false
     var reveal: () -> Void = {}
+    var copyRecognizedText: (() -> Void)?
+    var openLink: (() -> Void)?
     var removeFromBoard: (() -> Void)?
     var inFavorites = false
     let load: () -> Payload?
@@ -44,6 +46,12 @@ struct ClipCard: View {
                         .reportFrame("card-meta")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                if let openLink {
+                    CardIcon(symbol: "arrow.up.right.square", tint: nil, label: "Open Link", action: openLink)
+                }
+                if let copyRecognizedText {
+                    CardIcon(symbol: "text.viewfinder", tint: nil, label: canPaste ? "Paste Text from Image" : "Copy Text from Image", action: copyRecognizedText)
+                }
                 CardIcon(symbol: favoriteOn ? "star.fill" : "star", tint: favoriteOn ? StatusInk.favorite(scheme) : nil, label: favoriteOn ? "Remove from Favorites" : "Add to Favorites", action: favorite)
                 if let removeFromBoard, !inFavorites {
                     CardIcon(symbol: "pin.slash", tint: nil, label: "Remove from Board", action: removeFromBoard)
@@ -77,6 +85,14 @@ struct ClipCard: View {
             VStack(spacing: 12) {
                 RoundedRectangle(cornerRadius: 12, style: .continuous).fill(clip.swatch).frame(height: 160)
                 Text(clip.listTitle).font(.system(size: 22, weight: .semibold, design: .monospaced))
+                if let color = clip.colorValue {
+                    Text("\(color.rgbString) · \(color.hslString)")
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundStyle(GlassInk.readable)
+                        .lineLimit(1)
+                        .textSelection(.enabled)
+                        .reportFrame("color-formats")
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if clip.kind == .link {

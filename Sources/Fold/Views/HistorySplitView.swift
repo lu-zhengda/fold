@@ -46,6 +46,8 @@ struct HistorySplitView: View {
     var use: (Clip) -> Void = { _ in }
     var copy: (Clip) -> Void = { _ in }
     var plainText: (Clip) -> Void = { _ in }
+    var transform: (Clip, ClipTransform) -> Void = { _, _ in }
+    var openItem: (Clip) -> Void = { _ in }
     var pasteStackNext: () -> Void = {}
     var dismiss: () -> Void = {}
     var openSettings: () -> Void = {}
@@ -266,7 +268,7 @@ struct HistorySplitView: View {
                 HeaderIcon(symbol: "sidebar.right", tint: nil, label: "Collapse Preview") { store.expanded = false }
             }
             HeaderIcon(symbol: "list.bullet", tint: nil, label: "Clip Actions") { store.actionMenuOpen = true }
-                .background { ActionMenuAnchor(presented: $store.actionMenuOpen, actions: actions(clip)) }
+                .background { ActionMenuAnchor(presented: $store.actionMenuOpen) { actions(clip) } }
                 .accessibilityHint("Command K")
         }
         HeaderIcon(
@@ -370,7 +372,7 @@ struct HistorySplitView: View {
             Spacer()
             Button("Actions  ⌘K") { store.actionMenuOpen = true }
                 .buttonStyle(.plain)
-                .background { ActionMenuAnchor(presented: $store.actionMenuOpen, actions: actions(clip)) }
+                .background { ActionMenuAnchor(presented: $store.actionMenuOpen) { actions(clip) } }
             PasteButton(title: insertionTitle, action: canInsert ? { use(clip) } : { copy(clip) })
         }
         .padding(.horizontal, 20)
@@ -380,6 +382,12 @@ struct HistorySplitView: View {
     private func card(for clip: Clip, popout: Bool) -> some View {
         let revealed = interactive && (store.previewID == nil || popout) && store.revealed?.storageID == clip.storageID
         let unpin: (() -> Void)? = board.map { target in { store.toggle(clip, on: target) } }
+        let recognizedAction: (() -> Void)? = (!clip.isPrivate && clip.kind == .image && clip.hasRecognizedText) ? {
+            if interactive { transform(clip, .recognizedText) }
+        } : nil
+        let linkAction: (() -> Void)? = (!clip.isPrivate && clip.kind == .link) ? {
+            if interactive { openItem(clip) }
+        } : nil
         return ClipCard(
             clip: clip,
             query: interactive ? store.query : "",
@@ -389,6 +397,8 @@ struct HistorySplitView: View {
             privatePayload: revealed ? store.revealed?.payload : nil,
             verifying: store.authenticating,
             reveal: { if interactive { Task { await store.toggleReveal(clip) } } },
+            copyRecognizedText: recognizedAction,
+            openLink: linkAction,
             removeFromBoard: unpin,
             inFavorites: board?.id == Board.favorites.id,
             load: { store.previewPayload(clip) },
@@ -509,12 +519,17 @@ struct HistorySplitView: View {
             onSelect: { store.selection = clip.id }
         ))
         .reportFrame("row.\(clip.id.uuidString)")
-        .contextMenu { ClipContextActions(actions: actions(clip)) }
         .draggable(ClipReference(id: clip.id)) {
             Label("Pin Clip", systemImage: clip.isPrivate ? "lock.fill" : "pin")
                 .padding(10).background(.regularMaterial, in: Capsule())
         }
+        .overlay {
+            if interactive {
+                ActionMenuAnchor(presented: .constant(false), isRow: true) { actions(clip) }
+            }
+        }
         .accessibilityAction { use(clip) }
+        .accessibilityAction(.showMenu) { store.selection = clip.id; store.actionMenuOpen = true }
         .accessibilityAction(named: Text(insertionTitle)) { use(clip) }
         .accessibilityAction(named: "Copy Only") { copy(clip) }
         .accessibilityAction(named: "Preview") { store.togglePreview(for: clip) }
@@ -532,11 +547,19 @@ struct HistorySplitView: View {
             items.append(ClipAction(title: insertionTitle, symbol: "doc.on.clipboard", key: "\r", modifiers: []) { use(clip) })
         }
         items.append(ClipAction(title: "Copy Clip", symbol: "doc.on.doc", key: "c") { copy(clip) })
-        if clip.supportsPlainText {
-            items.append(ClipAction(title: canInsert ? "Paste as Plain Text" : "Copy as Plain Text", symbol: "textformat", key: "\r", modifiers: .option) {
-                plainText(clip)
-            })
-        }
+        items.append(contentsOf: ClipActionBuilder.transformActions(
+            for: clip,
+            canInsert: canInsert,
+            available: store.menuTransforms(for: clip),
+            transform: { kind in
+                if kind == .plainText {
+                    plainText(clip)
+                } else {
+                    transform(clip, kind)
+                }
+            },
+            openItem: { openItem(clip) }
+        ))
         items.append(ClipAction(title: "Add to Paste Stack", symbol: "text.badge.plus", key: "s") {
             store.enqueueInStack(clip)
         })

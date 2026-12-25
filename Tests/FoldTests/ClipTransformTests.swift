@@ -431,7 +431,7 @@ final class ClipTransformTests: XCTestCase {
         let anchor = try XCTUnwrap(rowAnchor(in: host))
         let menu = anchor.makeMenu(try XCTUnwrap(anchor.rowActions)())
         XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "-" : $0.title }, [
-            "Paste into Notes", "Copy Clip", "Paste as Plain Text",
+            "Paste into Notes", "Copy Clip", "Paste as Plain Text", "Add to Paste Stack",
             "-", store.expanded ? "Collapse Preview" : "Preview", "Rename Clip…", "Reveal Temporarily", "Remove Protection…", "Lock Private Clips",
             "-", "Add to Favorites", "Pinboards",
             "-", "Delete Everywhere"

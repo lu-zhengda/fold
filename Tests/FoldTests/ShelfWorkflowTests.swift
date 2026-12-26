@@ -6,6 +6,15 @@ import XCTest
 
 @MainActor
 final class ShelfWorkflowTests: XCTestCase {
+    func testFuzzySearchFindsOverlappingStartsWithinTheGapLimit() throws {
+        let text = "a---a-b-c"
+        let range = try XCTUnwrap(ClipQuery.nearbyRange("abc", in: text))
+        XCTAssertEqual(String(text[range]), "a-b-c")
+        XCTAssertNil(ClipQuery.nearbyRange("abc", in: "a----b-c"))
+        XCTAssertNil(ClipQuery.nearbyRange("abc", in: "a-b\0c"))
+        XCTAssertNil(ClipQuery.nearbyRange("abc", in: String(repeating: "-", count: 480) + "a-b-c"))
+    }
+
     func testRemovingPreviewTargetRestoresNormalKeyboardHandling() throws {
         let fixture = try SampleShelf()
         defer { fixture.finish() }

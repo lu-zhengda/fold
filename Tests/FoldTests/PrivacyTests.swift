@@ -80,6 +80,28 @@ final class PrivacyTests: XCTestCase {
         Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]])
     }
 
+    func testInvalidRetentionMetadataIsRejectedBeforeMigrationOrCleanup() throws {
+        for sealed in [false, true] {
+            for invalidLimit in [false, true] {
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: folder) }
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let index = folder.appendingPathComponent("History.plist")
+                let orphan = folder.appendingPathComponent(UUID().uuidString + ".clip")
+                try Data([1]).write(to: orphan)
+                let clip = Clip(id: UUID(), digest: "fixture", date: .now, source: "Editor", kind: .text,
+                                preview: "Draft", detail: "Text", size: invalidLimit ? 5 : .max)
+                let history = History(clips: [clip], unpinnedLimit: invalidLimit ? -1 : 100)
+                let bytes = try sealed ? Library.testCipher.seal(history, name: index.lastPathComponent)
+                    : PropertyListEncoder().encode(history)
+                try bytes.write(to: index)
+                XCTAssertThrowsError(try Library(folder: folder))
+                XCTAssertEqual(try Data(contentsOf: index), bytes)
+                XCTAssertTrue(FileManager.default.fileExists(atPath: orphan.path))
+            }
+        }
+    }
+
     func testMissingKeyOrDamagedIndexNeverGeneratesAReplacement() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

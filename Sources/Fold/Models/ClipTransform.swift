@@ -158,8 +158,8 @@ enum ClipTransform: String, CaseIterable, Equatable {
 
         var actions: [ClipTransform] = []
         if isValidJSON(text) {
-            if let pretty = formatValidatedJSON(text, pretty: true), pretty != text { actions.append(.prettyJSON) }
-            if let compact = formatValidatedJSON(text, pretty: false), compact != text { actions.append(.minifyJSON) }
+            if jsonLayout(text, pretty: true, render: false)?.changed == true { actions.append(.prettyJSON) }
+            if jsonLayout(text, pretty: false, render: false)?.changed == true { actions.append(.minifyJSON) }
         }
         if text.contains("%"), applyText(.decodeURL, to: text) != nil { actions.append(.decodeURL) }
         if decodeBase64(text) != nil { actions.append(.decodeBase64) }
@@ -274,7 +274,9 @@ enum ClipTransform: String, CaseIterable, Equatable {
             }
         case .prettyJSON, .minifyJSON:
             guard isValidJSON(text) else { return nil }
-            return formatValidatedJSON(text, pretty: transform == .prettyJSON)
+            let pretty = transform == .prettyJSON
+            guard !pretty || jsonLayout(text, pretty: true, render: false) != nil else { return nil }
+            return jsonLayout(text, pretty: pretty, render: true)?.text
         case .uppercase:
             return text.localizedUppercase
         case .lowercase:
@@ -326,83 +328,64 @@ enum ClipTransform: String, CaseIterable, Equatable {
         byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
     }
 
-    /// Reformats validated JSON by editing only whitespace outside strings so numbers, key order, duplicates and escapes stay verbatim.
-    private static func formatValidatedJSON(_ text: String, pretty: Bool) -> String? {
+    /// Inspect only whitespace between tokens. Menu discovery counts indentation without ever
+    /// building the expanded string. Rendering uses the same byte budget and preserves every token.
+    private static func jsonLayout(_ text: String, pretty: Bool, render: Bool) -> (changed: Bool, text: String?)? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let bytes = Array(trimmed.utf8)
+        var changed = trimmed != text
         var output: [UInt8] = []
-        output.reserveCapacity(pretty ? bytes.count + bytes.count / 4 : bytes.count)
-        var inString = false
-        var escaped = false
+        var indentation: [UInt8] = []
+        if render { output.reserveCapacity(bytes.count) }
+        var size = 0
         var depth = 0
+        var previous: UInt8 = 0
         var index = 0
-
-        func appendIndent(_ level: Int) {
-            for _ in 0..<(level * 2) { output.append(0x20) }
-        }
-
-        func nextNonWhitespaceByte(after position: Int) -> UInt8? {
-            var cursor = position + 1
-            while cursor < bytes.count, isJSONWhitespace(bytes[cursor]) { cursor += 1 }
-            return cursor < bytes.count ? bytes[cursor] : nil
-        }
-
         while index < bytes.count {
+            let start = index
+            while index < bytes.count && isJSONWhitespace(bytes[index]) { index += 1 }
+            guard index < bytes.count else { break }
             let byte = bytes[index]
-            if inString {
-                output.append(byte)
-                if escaped {
-                    escaped = false
-                } else if byte == 0x5C {
-                    escaped = true
-                } else if byte == 0x22 {
-                    inString = false
-                }
-                index += 1
-                continue
+            let opens = previous == 0x7B || previous == 0x5B
+            let closes = byte == 0x7D || byte == 0x5D
+            if closes {
+                guard depth > 0 else { return nil }
+                depth -= 1
             }
-            if isJSONWhitespace(byte) {
-                index += 1
-                continue
+            let newline = pretty && (previous == 0x2C || opens != closes)
+            let spaces = newline ? depth * 2 : (pretty && previous == 0x3A ? 1 : 0)
+            let whitespace = bytes[start..<index]
+            if !changed {
+                changed = whitespace.count != spaces + (newline ? 1 : 0)
+                    || (newline && whitespace.first != 0x0A)
+                    || !whitespace.suffix(spaces).allSatisfy { $0 == 0x20 }
             }
-            switch byte {
-            case 0x22:
-                inString = true
-                output.append(byte)
-            case 0x7B, 0x5B:
-                output.append(byte)
-                let closing: UInt8 = byte == 0x7B ? 0x7D : 0x5D
-                if nextNonWhitespaceByte(after: index) == closing {
-                    while index + 1 < bytes.count, isJSONWhitespace(bytes[index + 1]) { index += 1 }
-                    index += 1
-                    output.append(closing)
-                } else if pretty {
-                    depth += 1
-                    output.append(0x0A)
-                    appendIndent(depth)
-                }
-            case 0x7D, 0x5D:
-                if pretty {
-                    depth = max(0, depth - 1)
-                    output.append(0x0A)
-                    appendIndent(depth)
-                }
-                output.append(byte)
-            case 0x2C:
-                output.append(byte)
-                if pretty {
-                    output.append(0x0A)
-                    appendIndent(depth)
-                }
-            case 0x3A:
-                output.append(byte)
-                if pretty { output.append(0x20) }
-            default:
-                output.append(byte)
-            }
+
+            let token = index
             index += 1
+            if byte == 0x22 {
+                while index < bytes.count {
+                    let next = bytes[index]
+                    index += 1
+                    if next == 0x22 { break }
+                    if next == 0x5C { index += 1 }
+                }
+            }
+            guard index <= bytes.count else { return nil }
+            size += (newline ? 1 : 0) + spaces + (index - token)
+            guard size <= Clipboard.byteLimit else { return nil }
+            if render {
+                if newline { output.append(0x0A) }
+                if spaces > 0 {
+                    if spaces > indentation.count { indentation = Array(repeating: 0x20, count: spaces) }
+                    output.append(contentsOf: indentation.prefix(spaces))
+                }
+                output.append(contentsOf: bytes[token..<index])
+            }
+            if byte == 0x7B || byte == 0x5B { depth += 1 }
+            previous = byte
         }
-        return String(bytes: output, encoding: .utf8)
+        return (changed, render ? String(bytes: output, encoding: .utf8) : nil)
     }
 
     private static func decodeBase64(_ text: String) -> String? {

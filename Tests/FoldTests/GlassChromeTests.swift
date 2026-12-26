@@ -4,6 +4,27 @@ import XCTest
 @testable import Fold
 
 final class GlassChromeTests: XCTestCase {
+    @MainActor
+    func testNormalShelfDoesNotPublishTestOnlyLayoutFrames() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        try fixture.copy("Sample")
+        let observed = FrameStore()
+        let view = HistorySplitView(store: fixture.store)
+            .onPreferenceChange(FramePreference.self) { observed.merge($0) }
+        _ = try captureWindow(view, size: CGSize(width: Metrics.panelWidth, height: Metrics.panelHeight),
+                              scheme: .light, note: "unmeasured shelf")
+        XCTAssertTrue(observed.frames.isEmpty)
+    }
+
+    func testLongClipNamesHaveBoundedLayoutAlternatives() {
+        let title = String(repeating: "Long name ", count: 500) + "end"
+        let candidates = ShelfLabel.candidates(title)
+        XCTAssertEqual(candidates.first, title)
+        XCTAssertEqual(candidates.last, "Long…")
+        XCTAssertLessThanOrEqual(candidates.count, 64)
+    }
+
     override func setUp() {
         super.setUp()
         setvbuf(stdout, nil, _IONBF, 0)
@@ -889,7 +910,7 @@ private struct PinboardProbe: View {
             .padding(24)
             .frame(width: size.width, height: size.height)
             .coordinateSpace(name: "settings-canvas")
-            .onPreferenceChange(FramePreference.self) { frames.merge($0) }
+            .collectFrames(in: frames)
         }
         .overlay(alignment: .topLeading) {
             Color.blue.frame(width: 8, height: 8)
@@ -1990,7 +2011,7 @@ private struct PanelClearHeaderContent: View {
         .padding(.horizontal, 14)
         .frame(height: Metrics.headerHeight)
         .frame(width: PanelClearPreviewLayout.panelSize.width)
-        .onPreferenceChange(FramePreference.self) { frameStore?.merge($0) }
+        .collectFrames(in: frameStore)
     }
 }
 
@@ -2069,7 +2090,7 @@ private struct SettingsGeneralPreviewRoot: View {
         }
         .frame(width: SettingsGeneralLayout.canvas.width, height: SettingsGeneralLayout.canvas.height, alignment: .topLeading)
         .coordinateSpace(name: "fold-canvas")
-        .onPreferenceChange(FramePreference.self) { frameStore?.merge($0) }
+        .collectFrames(in: frameStore)
     }
 
     private func settingsPreviewCanvas(_ scheme: ColorScheme) -> Color {

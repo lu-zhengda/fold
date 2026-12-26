@@ -121,6 +121,70 @@ final class HistoryRetentionTests: XCTestCase {
     }
 
     @MainActor
+    func testRaisingLimitAfterBoardRemovalNeverWarnsAboutDeletingClips() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        store.historyLimit = .hundred
+        XCTAssertTrue(store.createBoard(named: "Archive"))
+        let board = try XCTUnwrap(store.boardID)
+        store.change { state in
+            state.clips = (0..<501).map { datedClip(preview: "Clip \($0)", age: TimeInterval($0), boards: [board]) }
+        }
+        store.removeBoard(board)
+        XCTAssertEqual(RetentionChange.limit(.hundred).removalCount(in: store), 0)
+        XCTAssertEqual(RetentionChange.limit(.fiveHundred).removalCount(in: store), 0)
+        store.historyLimit = .fiveHundred
+        XCTAssertEqual(store.unpinnedCount, 501)
+        XCTAssertEqual(RetentionChange.limit(.hundred).removalCount(in: store), 401)
+    }
+
+    @MainActor
+    func testUndoingAPinnedDeletionDoesNotTrimOtherClips() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let pinned = try fixture.copy("Keep")
+        store.add(pinned.id, to: .favorites)
+        store.historyLimit = .hundred
+        store.change { state in
+            state.clips += (0..<101).map { datedClip(preview: "Clip \($0)", age: TimeInterval($0)) }
+        }
+        let before = store.history
+        store.delete(pinned)
+        store.undoDelete()
+        XCTAssertEqual(store.unpinnedCount, 101)
+        XCTAssertEqual(store.history.clips.map(\.id), before.clips.map(\.id))
+    }
+
+    @MainActor
+    func testClockRollbackNeverRecordsAnUnrelatedClipOrLeavesAStagedFile() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        store.historyLimit = .hundred
+        store.change { state in
+            state.clips = (0..<100).map { index in
+                var clip = datedClip(preview: "Future \(index)", age: 0)
+                clip.date = .distantFuture
+                return clip
+            }
+        }
+        store.startStackRecording()
+        fixture.board.clearContents()
+        XCTAssertTrue(fixture.board.setString("Just copied", forType: .string))
+        store.capture(source: nil)
+        XCTAssertEqual(store.stackEntries.map(\.clip.preview), ["Just copied"])
+        try fixture.copy("Next copy")
+        XCTAssertEqual(store.previousClip?.preview, "Just copied")
+        XCTAssertEqual(store.stackEntries.map(\.clip.preview), ["Just copied", "Next copy"])
+        let files = try FileManager.default.contentsOfDirectory(atPath: fixture.folder.path).filter { $0.hasSuffix(".clip") }
+        let live = Set(store.history.clips.map { $0.storageID.uuidString + ".clip" })
+        XCTAssertTrue(Set(files).isSubset(of: live))
+        XCTAssertEqual(store.unpinnedCount, 100)
+    }
+
+    @MainActor
     func testLegacyLibraryWithoutLimitFieldDoesNotPruneOnRelaunch() throws {
         let folder = tempLibrary()
         defer { try? FileManager.default.removeItem(at: folder) }

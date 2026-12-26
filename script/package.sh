@@ -75,15 +75,18 @@ check_image() {
 
 create_image() {
     local folder=$1 image=$2
+    [[ ! -e "$image" && ! -L "$image" ]] || return 1
     ln -s /Applications "$folder/Applications"
-    hdiutil create -volname Fold -srcfolder "$folder" -fs HFS+ -format UDZO "$image"
-    if check_image "$image" "after hdiutil create"; then return 0; fi
+    if hdiutil create -volname Fold -srcfolder "$folder" -fs HFS+ -format UDZO "$image" &&
+        check_image "$image" "after hdiutil create"; then return 0; fi
     # Fall back to a read-write image converted to UDZO.
     local scratch
     scratch=$(mktemp -d)
     rm -f "$image"
-    hdiutil create -volname Fold -srcfolder "$folder" -fs HFS+ -format UDRW "$scratch/rw.dmg"
-    hdiutil convert "$scratch/rw.dmg" -format UDZO -o "$image"
-    rm -rf "$scratch"
+    (
+        trap 'rm -rf "$scratch"' EXIT
+        hdiutil create -volname Fold -srcfolder "$folder" -fs HFS+ -format UDRW "$scratch/rw.dmg"
+        hdiutil convert "$scratch/rw.dmg" -format UDZO -o "$image"
+    )
     check_image "$image" "after hdiutil convert"
 }

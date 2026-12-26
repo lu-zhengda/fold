@@ -18,7 +18,6 @@ struct ClipAction {
     var key = ""
     var modifiers: NSEvent.ModifierFlags = .command
     var group = false
-    var destructive = false
     var children: [ClipAction] = []
     var run: () -> Void = {}
 }
@@ -33,17 +32,15 @@ enum ClipActionBuilder {
     ) -> [ClipAction] {
         let verb = canInsert ? "Paste" : "Copy"
         var items: [ClipAction] = []
-        if clip.isPrivate {
-            if clip.supportsPlainText {
-                items.append(ClipAction(
-                    title: "\(verb) as Plain Text",
-                    symbol: ClipTransform.plainText.symbol,
-                    key: "\r",
-                    modifiers: .option
-                ) { transform(.plainText) })
-            }
-            return items
+        if clip.supportsPlainText {
+            items.append(ClipAction(
+                title: "\(verb) as Plain Text",
+                symbol: ClipTransform.plainText.symbol,
+                key: "\r",
+                modifiers: .option
+            ) { transform(.plainText) })
         }
+        guard !clip.isPrivate else { return items }
 
         switch clip.kind {
         case .image:
@@ -69,12 +66,6 @@ enum ClipActionBuilder {
                 key: "o"
             ) { openItem() })
         case .link:
-            items.append(ClipAction(
-                title: "\(verb) as Plain Text",
-                symbol: ClipTransform.plainText.symbol,
-                key: "\r",
-                modifiers: .option
-            ) { transform(.plainText) })
             guard available.contains(.markdownLink) else { return items }
             items.append(ClipAction(
                 title: "Open Link",
@@ -92,12 +83,6 @@ enum ClipActionBuilder {
                 symbol: ClipTransform.markdownLink.symbol
             ) { transform(.markdownLink) })
         case .color:
-            items.append(ClipAction(
-                title: "\(verb) as Plain Text",
-                symbol: ClipTransform.plainText.symbol,
-                key: "\r",
-                modifiers: .option
-            ) { transform(.plainText) })
             if available.contains(.colorRGB), let color = clip.colorValue {
                 let formats: [(ClipTransform, String)] = [
                     (.colorRGB, "RGB (\(color.rgbString))"),
@@ -113,12 +98,6 @@ enum ClipActionBuilder {
                 ))
             }
         case .text, .code:
-            items.append(ClipAction(
-                title: "\(verb) as Plain Text",
-                symbol: ClipTransform.plainText.symbol,
-                key: "\r",
-                modifiers: .option
-            ) { transform(.plainText) })
             if !available.isEmpty {
                 items.append(ClipAction(
                     title: "Transform",

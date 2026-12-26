@@ -29,7 +29,7 @@ enum RetentionChange: Identifiable {
     func removalCount(in store: ShelfStore, now: Date = .now) -> Int {
         switch self {
         case .limit(let limit):
-            guard let cap = limit.maxUnpinned else { return 0 }
+            guard limit.isLower(than: store.historyLimit), let cap = limit.maxUnpinned else { return 0 }
             return max(0, store.unpinnedCount - cap)
         case .days(let days):
             guard days > 0 else { return 0 }

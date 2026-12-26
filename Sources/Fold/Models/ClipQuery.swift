@@ -56,7 +56,8 @@ private struct SearchDocument {
 struct ClipQuery {
     let raw: String
     private let phrase: String
-    private(set) var terms: [String] = []
+    private var terms: [String] = []
+    private let looseTerms: [LooseTerm?]
     private var apps: [String] = []
     private var types: [String] = []
 
@@ -73,6 +74,7 @@ struct ClipQuery {
                 terms.append(token)
             }
         }
+        looseTerms = terms.map(LooseTerm.init)
         phrase = apps.isEmpty && types.isEmpty ? normalized : terms.joined(separator: " ")
     }
 
@@ -124,9 +126,9 @@ struct ClipQuery {
         guard apps.allSatisfy({ $0.isEmpty || entry.normalizedSource.range(of: $0, options: .literal) != nil }) else { return .none }
         if terms.isEmpty || entry.normalized.range(of: phrase, options: .literal) != nil { return .exact }
         var result = Rank.partial
-        for term in terms {
+        for (index, term) in terms.enumerated() {
             if terms.count > 1, entry.normalized.range(of: term, options: .literal) != nil { continue }
-            guard Self.nearbyRange(term, in: entry.normalized) != nil else { return .none }
+            guard looseTerms[index]?.range(in: entry.normalized) != nil else { return .none }
             result = .fuzzy
         }
         return result
@@ -142,32 +144,46 @@ struct ClipQuery {
         return clip.kind.rawValue == type
     }
 
-    static func canMatchLoosely(_ term: String) -> Bool {
-        (3...48).contains(term.utf8.count) && term.utf8.allSatisfy { $0 < 128 } && term.contains(where: \.isLetter)
+    static func nearbyRange(_ needle: String, in value: String) -> Range<String.Index>? {
+        LooseTerm(needle)?.range(in: value)
     }
 
-    /// Never bridge fields or scan a whole paragraph looking for scattered initials.
-    static func nearbyRange(_ needle: String, in value: String) -> Range<String.Index>? {
-        guard canMatchLoosely(needle) else { return nil }
-        let bytes = needle.utf8
-        let text = value.utf8
-        var index = bytes.startIndex
-        var gap = 0
-        var first = text.startIndex
-        for position in text.prefix(480).indices {
-            let raw = text[position]
-            let byte = (65...90).contains(raw) ? raw + 32 : raw
-            if byte == 0 || gap > 3 { index = bytes.startIndex; gap = 0 }
-            if byte == bytes[index] {
-                if index == bytes.startIndex { first = position }
-                index = bytes.index(after: index)
-                if index == bytes.endIndex { return first..<text.index(after: position) }
-                gap = 0
-            } else if index != bytes.startIndex {
-                gap += 1
-            }
+    /// Keep the latest viable end for each prefix. Advancing longest prefixes first
+    /// prevents a repeated letter from matching the same byte twice.
+    private struct LooseTerm {
+        let positions: [UInt8: [Int]]
+        let length: Int
+
+        init?(_ term: String) {
+            guard (3...48).contains(term.utf8.count), term.utf8.allSatisfy({ $0 < 128 }),
+                  term.contains(where: \.isLetter) else { return nil }
+            let bytes = Array(term.utf8)
+            length = bytes.count
+            positions = Dictionary(grouping: bytes.indices.reversed(), by: { bytes[$0] })
         }
-        return nil
+
+        func range(in value: String) -> Range<String.Index>? {
+            let text = value.utf8
+            var prefixes = Array(repeating: (start: text.startIndex, end: -5), count: length)
+            var fieldStart = 0
+            for (offset, position) in text.prefix(480).indices.enumerated() {
+                let raw = text[position]
+                if raw == 0 { fieldStart = offset + 1; continue }
+                let byte = (65...90).contains(raw) ? raw + 32 : raw
+                guard let matches = positions[byte] else { continue }
+                for index in matches {
+                    if index == 0 {
+                        prefixes[0] = (position, offset)
+                    } else {
+                        let prior = prefixes[index - 1]
+                        guard prior.end >= fieldStart, offset - prior.end <= 4 else { continue }
+                        if index == length - 1 { return prior.start..<text.index(after: position) }
+                        prefixes[index] = (prior.start, offset)
+                    }
+                }
+            }
+            return nil
+        }
     }
 }
 

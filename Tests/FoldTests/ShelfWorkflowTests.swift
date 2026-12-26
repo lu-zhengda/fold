@@ -6,6 +6,60 @@ import XCTest
 
 @MainActor
 final class ShelfWorkflowTests: XCTestCase {
+    func testFuzzySearchFindsOverlappingStartsWithinTheGapLimit() throws {
+        let text = "a---a-b-c"
+        let range = try XCTUnwrap(ClipQuery.nearbyRange("abc", in: text))
+        XCTAssertEqual(String(text[range]), "a-b-c")
+        XCTAssertNil(ClipQuery.nearbyRange("abc", in: "a----b-c"))
+        XCTAssertNil(ClipQuery.nearbyRange("abc", in: "a-b\0c"))
+        XCTAssertNil(ClipQuery.nearbyRange("abc", in: String(repeating: "-", count: 480) + "a-b-c"))
+    }
+
+    func testRemovingPreviewTargetRestoresNormalKeyboardHandling() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let clip = try fixture.copy("Preview")
+        store.togglePreview(for: clip)
+        store.actionMenuOpen = true
+        store.delete(clip)
+        XCTAssertNil(store.previewID)
+        XCTAssertFalse(store.actionMenuOpen)
+        store.undoDelete()
+        XCTAssertNil(store.previewID)
+        store.togglePreview(for: clip)
+        let other = try fixture.copy("Other")
+        store.selection = other.id
+        XCTAssertNil(store.previewID)
+    }
+
+    func testStaleBoardActionCannotCreateAnInvisiblePin() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let clip = try fixture.copy("Draft")
+        XCTAssertTrue(store.createBoard(named: "Work"))
+        let board = try XCTUnwrap(store.history.boards.last)
+        store.removeBoard(board.id)
+        store.toggle(clip, on: board)
+        XCTAssertEqual(store.unpinnedCount, 1)
+        store.clearUnpinned()
+        XCTAssertTrue(store.history.clips.isEmpty)
+    }
+
+    func testStaleDeletionCannotReplaceAnExistingUndo() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        let clip = try fixture.copy("Old")
+        let newer = try fixture.copy("Later")
+        store.delete(clip)
+        store.delete(newer)
+        store.delete(clip)
+        store.undoDelete()
+        XCTAssertEqual(store.selected?.id, newer.id)
+    }
+
     func testQueriesRankExactThenCrossFieldThenFuzzyAndNeverLeakACachedSecret() throws {
         let fixture = try SampleShelf()
         defer { fixture.finish() }

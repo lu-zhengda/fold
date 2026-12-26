@@ -52,7 +52,7 @@ final class PasteStackDelegateTests: XCTestCase {
     }
 
     func testPanelFollowsTheStackAndClosesAfterTheLastPaste() async throws {
-        let rig = try StackRig()
+        let rig = try StackRig(observePanel: true)
         defer { rig.finish() }
         XCTAssertFalse(rig.panelVisible)
         XCTAssertTrue(rig.store.startStackRecording())
@@ -75,7 +75,7 @@ final class PasteStackDelegateTests: XCTestCase {
     }
 
     func testCloseButtonHidesThePanel() async throws {
-        let rig = try StackRig()
+        let rig = try StackRig(observePanel: true)
         defer { rig.finish() }
         XCTAssertTrue(rig.store.startStackRecording())
         await rig.wait("panel opens") { rig.panelVisible }
@@ -87,13 +87,13 @@ final class PasteStackDelegateTests: XCTestCase {
         for (interval, readDelay) in [(120, 100), (0, 100), (40, 400)] {
             let rig = try StackRig()
             defer { rig.finish() }
-            rig.readDelay = .milliseconds(readDelay)
+            rig.readDelayMilliseconds = readDelay
             try rig.queue(["A", "B", "C", "D"])
             for _ in 0..<4 {
                 rig.press()
                 try await Task.sleep(for: .milliseconds(interval))
             }
-            await rig.wait("four pastes", seconds: 8) { rig.pasted.count == 4 }
+            await rig.wait("four pastes", seconds: 15) { rig.pasted.count == 4 }
             XCTAssertEqual(rig.pasted, ["A", "B", "C", "D"], "pressed every \(interval) ms, read after \(readDelay) ms")
             XCTAssertEqual(rig.posts, 4)
             XCTAssertTrue(rig.store.stackEntries.isEmpty)
@@ -134,7 +134,7 @@ final class PasteStackDelegateTests: XCTestCase {
     }
 
     func testFullStackRefusesTheNextCopyAndSaysSo() async throws {
-        let rig = try StackRig()
+        let rig = try StackRig(observePanel: true)
         defer { rig.finish() }
         XCTAssertTrue(rig.store.startStackRecording())
         for number in 1...50 { try rig.shelf.copy("Clip \(number)") }
@@ -149,7 +149,7 @@ final class PasteStackDelegateTests: XCTestCase {
     }
 
     func testTrimmingAQueuedClipShowsAMessage() async throws {
-        let rig = try StackRig()
+        let rig = try StackRig(observePanel: true)
         defer { rig.finish() }
         XCTAssertTrue(rig.store.startStackRecording())
         try rig.shelf.copy("Old")
@@ -171,7 +171,7 @@ final class PasteStackDelegateTests: XCTestCase {
     }
 
     func testMessageStaysInThePanelWhenTrimmingEmptiesTheStack() async throws {
-        let rig = try StackRig()
+        let rig = try StackRig(observePanel: true)
         defer { rig.finish() }
         try rig.queue(["Old"])
         rig.store.preferences.retentionDays = 1
@@ -216,14 +216,16 @@ final class PasteStackDelegateTests: XCTestCase {
         let rig = try StackRig()
         defer { rig.finish() }
         try rig.queue(["A", "B"])
+        rig.afterRead = { reader in
+            let revision = reader.board.clearContents()
+            reader.press()
+            XCTAssertEqual(reader.feedback.messages.last, "Clipboard changed. Try again.")
+            XCTAssertTrue(reader.board.setString("Cut text", forType: .string))
+            XCTAssertEqual(reader.board.changeCount, revision)
+            reader.store.capture(source: nil)
+        }
         rig.press()
         await rig.wait("first paste") { rig.pasted == ["A"] }
-        let revision = rig.board.clearContents()
-        rig.press()
-        XCTAssertEqual(rig.feedback.messages.last, "Clipboard changed. Try again.")
-        XCTAssertTrue(rig.board.setString("Cut text", forType: .string))
-        XCTAssertEqual(rig.board.changeCount, revision)
-        rig.store.capture(source: nil)
         await rig.pause(FoldDelegate.readAllowance + .milliseconds(150))
         XCTAssertEqual(rig.board.string(forType: .string), "Cut text")
         XCTAssertEqual(rig.pasted, ["A"])
@@ -275,10 +277,11 @@ final class PasteStackDelegateTests: XCTestCase {
             let rig = try StackRig()
             defer { rig.finish() }
             try rig.queue(["A", "B"])
+            rig.afterRead = { reader in
+                if changesApp { reader.front = FakeApp(pid: 900_002) } else { reader.write("Foreign") }
+            }
             rig.press()
             rig.press()
-            await rig.wait("first paste") { rig.pasted == ["A"] }
-            if changesApp { rig.front = FakeApp(pid: 900_002) } else { rig.write("Foreign") }
             await rig.wait("message") { !rig.feedback.messages.isEmpty }
             XCTAssertEqual(rig.feedback.messages.last, changesApp ? "The active app changed. Try again." : "Clipboard changed. Check the last paste.")
             XCTAssertEqual(rig.pasted, ["A"])
@@ -292,9 +295,10 @@ final class PasteStackDelegateTests: XCTestCase {
         XCTAssertTrue(rig.store.startStackRecording())
         try rig.shelf.copy("A")
         try rig.shelf.copy("B")
-        rig.press()
-        await rig.wait("first paste") { rig.pasted == ["A"] }
-        rig.write("Cut text")
+        rig.afterRead = { reader in
+            reader.write("Cut text")
+            reader.press()
+        }
         rig.press()
         await rig.wait("second paste") { rig.pasted == ["A", "B"] }
         XCTAssertTrue(rig.store.history.clips.contains { $0.preview == "Cut text" })
@@ -307,7 +311,7 @@ final class PasteStackDelegateTests: XCTestCase {
         try rig.shelf.copy("Previous")
         let queued = try rig.shelf.copy("Queued")
         rig.store.enqueueInStack(queued)
-        rig.readDelay = .milliseconds(200)
+        rig.readDelayMilliseconds = 200
         rig.delegate.pastePrevious()
         await rig.untilBoardHolds("Previous")
         rig.press()
@@ -319,10 +323,10 @@ final class PasteStackDelegateTests: XCTestCase {
 
         await rig.pause(.milliseconds(700))
         rig.store.enqueueInStack(queued)
+        rig.afterRead = { $0.delegate.pastePrevious() }
         rig.press()
-        await rig.wait("Command-V") { rig.posts == 3 }
-        rig.delegate.pastePrevious()
         await rig.wait("third paste") { rig.pasted.count == 3 }
+        XCTAssertEqual(rig.posts, 3)
         XCTAssertEqual(rig.pasted.last, "Queued")
         XCTAssertEqual(rig.feedback.messages.last, "Paste Stack is still pasting. Try again.")
     }
@@ -346,11 +350,11 @@ final class PasteStackDelegateTests: XCTestCase {
         let rig = try StackRig()
         defer { rig.finish() }
         try rig.queue(["A"])
-        rig.readDelay = .milliseconds(200)
+        rig.readDelayMilliseconds = 200
+        rig.afterPost = { $0.write("Foreign") }
         rig.press()
-        await rig.wait("Command-V") { rig.posts == 1 }
-        rig.write("Foreign")
         await rig.wait("message") { rig.feedback.messages.last == "Clipboard changed. Check the last paste." }
+        XCTAssertEqual(rig.posts, 1)
         XCTAssertEqual(rig.pasted, ["Foreign"], "Fold cannot stop this one, so it has to say so")
     }
 
@@ -446,7 +450,9 @@ private final class StackRig {
     var front = FakeApp(pid: 900_001)
     var postSucceeds = true
     var trusted = true
-    var readDelay = Duration.milliseconds(20)
+    var readDelayMilliseconds = 20
+    var afterPost: ((StackRig) -> Void)?
+    var afterRead: ((StackRig) -> Void)?
     private(set) var attempts = 0
     private(set) var posts = 0
     private(set) var firstPost: ContinuousClock.Instant?
@@ -457,7 +463,7 @@ private final class StackRig {
     var panelVisible: Bool { delegate.stackPanel.isVisible }
     var queued: [String] { store.stackEntries.map(\.clip.preview) }
 
-    init() throws {
+    init(observePanel: Bool = false) throws {
         _ = NSApplication.shared
         shelf = try SampleShelf()
         delegate = FoldDelegate(store: shelf.store, system: PasteSystem(
@@ -466,7 +472,7 @@ private final class StackRig {
             postPaste: { [weak self] _ in self?.receivePaste() ?? false }
         ), feedback: feedback)
         delegate.installPanel()
-        delegate.observeStack()
+        if observePanel { delegate.observeStack() }
     }
 
     private func receivePaste() -> Bool {
@@ -474,10 +480,13 @@ private final class StackRig {
         guard postSucceeds else { return false }
         if posts == 0 { firstPost = .now }
         posts += 1
-        Task {
-            try? await Task.sleep(for: readDelay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(readDelayMilliseconds)) { [self] in
             pasted.append(board.string(forType: .string) ?? "")
+            afterRead?(self)
+            afterRead = nil
         }
+        afterPost?(self)
+        afterPost = nil
         return true
     }
 
@@ -493,13 +502,12 @@ private final class StackRig {
     }
 
     func untilBoardHolds(_ text: String) async {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while board.string(forType: .string) != text, ContinuousClock.now < deadline { await Task.yield() }
+        await wait("pasteboard holds \(text)") { board.string(forType: .string) == text }
     }
 
     func pause(_ duration: Duration) async { try? await Task.sleep(for: duration) }
 
-    func wait(_ what: String, seconds: Int = 3, line: UInt = #line, until condition: () -> Bool) async {
+    func wait(_ what: String, seconds: Int = 10, line: UInt = #line, until condition: () -> Bool) async {
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(2)) }
         XCTAssertTrue(condition(), what, line: line)

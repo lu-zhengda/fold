@@ -13,6 +13,9 @@ printf '#!/usr/bin/env bash\ngrep -Fqx "$3" "%s/released"\n' "$work" > "$work/gh
 chmod +x "$work/gh"
 : > "$work/released"
 git -C "$repo" init -q -b main
+# Fixture commits and lightweight tags must never invoke the developer's signing tools.
+git -C "$repo" config commit.gpgSign false
+git -C "$repo" config tag.gpgSign false
 git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
 git -C "$repo" tag v1.0.0
 git -C "$repo" tag v1.1.0

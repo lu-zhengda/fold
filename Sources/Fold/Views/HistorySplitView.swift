@@ -78,7 +78,7 @@ struct HistorySplitView: View {
     private var canInsert: Bool { interactive && canPaste() }
     private var board: Board? { store.history.boards.first { $0.id == activeBoardID } }
     private var insertionTitle: String { Clip.insertionTitle(canPaste: canInsert, destination: store.destinationName) }
-    private var selectedClip: Clip? { displayed.first { $0.id == store.selection } ?? displayed.first }
+    private var selectedClip: Clip? { store.selected }
     private var newName: String { boardName.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
@@ -126,7 +126,7 @@ struct HistorySplitView: View {
             }
         }
         .coordinateSpace(name: "fold-canvas")
-        .onPreferenceChange(FramePreference.self) { frameStore?.merge($0) }
+        .collectFrames(in: frameStore)
         .preference(key: HoverMarkKey.self, value: HoverMark(hoveredID: hoveredID, pressedID: pressedID))
         .onChange(of: hoverRequest) { _, request in
             guard request.token > 0, let clipID = request.clipID else { return }
@@ -593,7 +593,7 @@ struct HistorySplitView: View {
         if let board, board.id != Board.favorites.id {
             items.append(ClipAction(title: "Remove from \(board.name)", symbol: "pin.slash", key: "\u{8}", modifiers: []) { store.toggle(clip, on: board) })
         }
-        items.append(ClipAction(title: "Delete Everywhere", symbol: "trash", key: board == nil ? "\u{8}" : "", modifiers: [], group: true, destructive: true) { store.delete(clip) })
+        items.append(ClipAction(title: "Delete Everywhere", symbol: "trash", key: board == nil ? "\u{8}" : "", modifiers: [], group: true) { store.delete(clip) })
         return items
     }
 

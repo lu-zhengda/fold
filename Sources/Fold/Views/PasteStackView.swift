@@ -59,7 +59,7 @@ struct PasteStackView: View {
         }
         .frame(width: PasteStackChrome.width)
         .coordinateSpace(name: "stack-canvas")
-        .onPreferenceChange(FramePreference.self) { frameStore?.merge($0) }
+        .collectFrames(in: frameStore)
         .onChange(of: items.map(\.id)) { _, _ in hoveredID = nil }
         .panelGlass(solid: solid)
         .mask(RoundedRectangle(cornerRadius: PanelSurface.cornerRadius, style: .continuous))

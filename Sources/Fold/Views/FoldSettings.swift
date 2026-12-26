@@ -158,7 +158,7 @@ struct FoldSettingsView: View {
             settings.refreshLoginStatus()
             axTrusted = AXIsProcessTrusted()
         }
-        .onPreferenceChange(FramePreference.self) { frameStore?.merge($0) }
+        .collectFrames(in: frameStore)
     }
 
     private var sidebar: some View {

@@ -38,7 +38,12 @@ final class ShelfStore: ObservableObject {
     @Published var stackShortcutAvailable = true
     @Published var recordingShortcut = false
     @Published var actionMenuOpen = false
-    @Published private(set) var pasteStack = PasteStack() { didSet { resolveStack() } }
+    @Published private(set) var pasteStack = PasteStack() {
+        didSet {
+            if !pasteStack.isRecording { pendingCopy?.enqueueInStack = false }
+            resolveStack()
+        }
+    }
     /// Queued clips in paste order. Resolved when the stack or history changes, so drawing the panel never scans history.
     private(set) var stackEntries: [ResolvedStackEntry] = []
     /// Shown in the Paste Stack panel until the next paste, recording or close.
@@ -51,6 +56,10 @@ final class ShelfStore: ObservableObject {
     @Published var preferences: ShelfPreferences {
         didSet {
             guard preferences != oldValue else { return }
+            if smokeLibrary == nil {
+                if !preferences.includePrivate { pendingCopy?.includePrivate = false }
+                if let source = pendingCopy?.bundleID, preferences.excludedApps[source] != nil { pendingCopy = nil }
+            }
             preferences.save(to: defaults)
             if preferences.sessionSeconds != oldValue.sessionSeconds { lockPrivateClips() }
             if preferences.retentionDays != oldValue.retentionDays { pruneByAge() }
@@ -101,8 +110,8 @@ final class ShelfStore: ObservableObject {
         let bundleID: String?
         let prior: UUID?
         let deadline: ContinuousClock.Instant
-        var includePrivate = true
-        var enqueueInStack = false
+        var includePrivate: Bool
+        var enqueueInStack: Bool
     }
     private var pendingCopy: PendingCopy?
     private var nextMaintenance = ContinuousClock.now
@@ -251,11 +260,10 @@ final class ShelfStore: ObservableObject {
         let sources = [bundleID, retry?.bundleID].compactMap { $0 }
         if smokeLibrary == nil, sources.contains(where: { preferences.excludedApps[$0] != nil }) { return }
         /// Paste Previous can open the shelf and sample twice before a writer finishes the same revision.
-        var copy = retry ?? PendingCopy(sourceName: sourceName, bundleID: bundleID, prior: prior,
+        let copy = retry ?? PendingCopy(sourceName: sourceName, bundleID: bundleID, prior: prior,
                                         deadline: now.advanced(by: .milliseconds(100)),
+                                        includePrivate: smokeLibrary != nil || preferences.includePrivate,
                                         enqueueInStack: smokeLibrary == nil && pasteStack.isRecording)
-        if smokeLibrary == nil, !preferences.includePrivate { copy.includePrivate = false }
-        if smokeLibrary == nil, !pasteStack.isRecording { copy.enqueueInStack = false }
         if now < copy.deadline, board.types?.isEmpty == true {
             pendingCopy = copy
             return

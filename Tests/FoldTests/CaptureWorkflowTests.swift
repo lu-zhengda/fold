@@ -6,6 +6,50 @@ import XCTest
 
 @MainActor
 final class CaptureWorkflowTests: XCTestCase {
+    func testPendingCopyHonorsInterveningOptOutWithoutAnotherPoll() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        for excludeSource in [false, true] {
+            let now = ContinuousClock.now
+            fixture.board.clearContents()
+            store.capture(sourceName: "Editor", bundleID: "example.editor", now: now)
+            XCTAssertTrue(store.copyPending)
+            if excludeSource {
+                store.preferences.excludedApps["example.editor"] = "Editor"
+                store.preferences.excludedApps["example.editor"] = nil
+            } else {
+                store.preferences.includePrivate = false
+                store.preferences.includePrivate = true
+            }
+            XCTAssertTrue(fixture.board.setString(excludeSource ? "Draft" : "Verification code 463902", forType: .string))
+            store.capture(source: nil, now: now.advanced(by: .milliseconds(80)))
+            XCTAssertTrue(store.history.clips.isEmpty)
+        }
+        try fixture.copy("Allowed")
+        XCTAssertNil(store.previousClip)
+    }
+
+    func testPendingCopyCannotJoinANewRecording() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        for clear in [false, true] {
+            let now = ContinuousClock.now
+            store.startStackRecording()
+            fixture.board.clearContents()
+            store.capture(source: nil, now: now)
+            if clear { store.clearStack() } else { store.stopStackRecording() }
+            store.startStackRecording()
+            XCTAssertTrue(fixture.board.setString("Late", forType: .string))
+            store.capture(source: nil, now: now.advanced(by: .milliseconds(80)))
+            XCTAssertEqual(store.selected?.preview, "Late")
+            XCTAssertTrue(store.stackEntries.isEmpty)
+        }
+        let next = try fixture.copy("Intended")
+        XCTAssertEqual(store.stackEntries.map(\.clip.id), [next.id])
+    }
+
     func testVisionAndIndexingRespectVisibilityAndPrivacy() async throws {
         let fixture = try SampleShelf()
         defer { fixture.finish() }

@@ -42,13 +42,14 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
     private var lastExternalApp: NSRunningApplication?
     private let dismissal = PanelDismissal()
     private struct StackPress {
-        let entryID: UUID?
+        let entryID: UUID
         let plainText: Bool
         let app: NSRunningApplication?
         /// The pasteboard as the person left it. Fold's own writes move it along.
         var revision: Int
     }
     private var stackPresses: [StackPress] = []
+    private var activeStackEntry: UUID?
     private var stackPasting = false
     /// An app reads the pasteboard some time after Command-V and never says when.
     /// Fold leaves the clip there this long before the stack replaces it. A slower app can still read the next clip.
@@ -460,7 +461,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         pasteFromStack()
     }
 
-    /// Queues one paste of the given entry, or of whichever entry is next when its turn comes.
+    /// Reserve a specific slot at press time. A later clear, reorder or refill cannot redirect this paste.
     func pasteFromStack(entryID: UUID? = nil, plainText: Bool = false) {
         guard !choosingFile, stackPasting || !store.authenticating else { return }
         /// Check even held presses now. A cut can finish on the same revision before the press runs.
@@ -479,8 +480,12 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        let reserved = Set(stackPresses.map(\.entryID))
+        guard let next = store.stackEntries.first(where: {
+            (entryID == nil || $0.id == entryID) && $0.id != activeStackEntry && !reserved.contains($0.id)
+        }) else { return }
         stackPresses.append(StackPress(
-            entryID: entryID, plainText: plainText,
+            entryID: next.id, plainText: plainText,
             app: allowsInsertion && system.isTrusted() ? stackDestinationApp : nil,
             revision: store.currentRevision
         ))
@@ -490,7 +495,11 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
             while !stackPresses.isEmpty {
                 await waitUntilClipboardIsRead()
                 guard !stackPresses.isEmpty else { break }
-                if let problem = await pasteStackPress(stackPresses.removeFirst()) {
+                let press = stackPresses.removeFirst()
+                activeStackEntry = press.entryID
+                let problem = await pasteStackPress(press)
+                activeStackEntry = nil
+                if let problem {
                     stackPresses = []
                     feedback.show(problem)
                 }
@@ -514,8 +523,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
 
     /// Returns what went wrong, if anything. The entry leaves the stack only once Command-V is posted.
     private func pasteStackPress(_ press: StackPress) async -> String? {
-        let queued = store.stackEntries.first { press.entryID == nil || $0.id == press.entryID }
-        guard let queued else { return nil }
+        guard let queued = store.stackEntries.first(where: { $0.id == press.entryID }) else { return nil }
         let request = UUID()
         actionID = request
         store.conceal()
@@ -626,11 +634,10 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
                 else { feedback.show("Copied. Press ⌘V to paste.") }
                 return
             }
-            guard !app.isTerminated, allowsInsertion, system.isTrusted() else {
+            guard !app.isTerminated, allowsInsertion, system.isTrusted(), system.postPaste(app) else {
                 feedback.show("Copied. Press ⌘V to paste.")
                 return
             }
-            _ = system.postPaste(app)
             clipboardNeededUntil = .now.advanced(by: Self.readAllowance)
         }
     }

@@ -6,6 +6,51 @@ import XCTest
 /// Runs the real FoldDelegate against a private pasteboard, a stubbed key press and a made-up front app.
 @MainActor
 final class PasteStackDelegateTests: XCTestCase {
+    func testHeldPressCannotConsumeAReplacementQueue() async throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        rig.trusted = false
+        let replacement = try rig.shelf.copy("Replacement")
+        let sentinel = try rig.shelf.copy("Explicit")
+        try rig.queue(["Original"])
+        rig.press()
+        rig.store.clearStack()
+        rig.store.enqueueInStack(replacement)
+        let entry = try XCTUnwrap(rig.store.enqueueInStack(sentinel))
+        rig.delegate.pasteFromStack(entryID: entry.id)
+        await rig.wait("explicit copy") { rig.board.string(forType: .string) == "Explicit" }
+        XCTAssertEqual(rig.queued, ["Replacement"])
+        XCTAssertEqual(rig.feedback.messages, ["Copied · 1 left"])
+    }
+
+    func testPreviousExplainsManualPasteWhenPostingFails() async throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        try rig.shelf.copy("Previous")
+        try rig.shelf.copy("Current")
+        rig.postSucceeds = false
+        rig.delegate.pastePrevious()
+        await rig.wait("attempt to post") { rig.attempts == 1 }
+        XCTAssertEqual(rig.board.string(forType: .string), "Previous")
+        XCTAssertEqual(rig.feedback.messages, ["Copied. Press ⌘V to paste."])
+    }
+
+    func testStackPanelReturnsToVisibleBoundsWithoutResizing() throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        try rig.queue(["First"])
+        let controller = rig.delegate.stackPanel
+        func sync() {
+            controller.sync(store: rig.store, canPaste: { false }, pasteEntry: { _, _ in }, pasteNext: { _ in })
+        }
+        sync()
+        let panel = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.title == "Fold Paste Stack" && $0.frame == controller.panelFrame })
+        let bounds = try XCTUnwrap(panel.screen?.visibleFrame)
+        panel.setFrameOrigin(NSPoint(x: bounds.maxX - 10, y: bounds.midY))
+        sync()
+        XCTAssertTrue(NSScreen.screens.contains { $0.visibleFrame.contains(panel.frame) })
+    }
+
     func testPanelFollowsTheStackAndClosesAfterTheLastPaste() async throws {
         let rig = try StackRig()
         defer { rig.finish() }
@@ -402,6 +447,7 @@ private final class StackRig {
     var postSucceeds = true
     var trusted = true
     var readDelay = Duration.milliseconds(20)
+    private(set) var attempts = 0
     private(set) var posts = 0
     private(set) var firstPost: ContinuousClock.Instant?
     private(set) var pasted: [String] = []
@@ -424,6 +470,7 @@ private final class StackRig {
     }
 
     private func receivePaste() -> Bool {
+        attempts += 1
         guard postSucceeds else { return false }
         if posts == 0 { firstPost = .now }
         posts += 1

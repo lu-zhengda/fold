@@ -46,7 +46,7 @@ final class PasteStackPanelController {
                 next.origin.x = min(max(bounds.minX + 12, next.origin.x), bounds.maxX - targetWidth - 12)
                 next.origin.y = min(max(bounds.minY + 12, next.origin.y), bounds.maxY - targetHeight - 12)
             }
-            if abs(current.height - next.height) > 0.5 || abs(current.width - next.width) > 0.5 {
+            if current != next {
                 panel.setFrame(next, display: true)
             }
         }

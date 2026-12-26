@@ -12,43 +12,42 @@ final class Library {
     private var index: URL { folder.appendingPathComponent("History.plist") }
     private let file = FileManager.default
 
+    private static let byteLimit = 256 * 1024 * 1024
+
     static func open(folder: URL, keychain: any HistoryKeyProvider = HistoryKeychain()) throws -> Library {
-        let index = folder.appendingPathComponent("History.plist")
-        let file = FileManager.default
-        let mayCreateKey: Bool
-        if file.fileExists(atPath: index.path) {
-            let bytes = try Data(contentsOf: index, options: .mappedIfSafe)
-            mayCreateKey = !HistoryCipher.isSealed(bytes)
-            if mayCreateKey, (try? PropertyListDecoder().decode(History.self, from: bytes)) == nil {
-                throw HistoryError.damaged
-            }
-        } else {
-            if file.fileExists(atPath: folder.path) { try requireEmptyLibrary(folder) }
-            mayCreateKey = true
-        }
-        return try Library(folder: folder, cipher: HistoryCipher(key: keychain.key(create: mayCreateKey)))
-    }
-
-    private static func requireEmptyLibrary(_ folder: URL) throws {
-        guard try !FileManager.default.contentsOfDirectory(atPath: folder.path).contains(where: { $0.hasSuffix(".clip") }) else {
-            throw HistoryError.missingIndex
+        try Library(folder: folder) { create in
+            HistoryCipher(key: try keychain.key(create: create))
         }
     }
 
-    init(folder: URL, cipher: HistoryCipher) throws {
+    convenience init(folder: URL, cipher: HistoryCipher) throws {
+        try self.init(folder: folder) { _ in cipher }
+    }
+
+    /// Validate the same snapshot we load, before creating a key, migrating files or deleting orphans.
+    private init(folder: URL, makeCipher: (Bool) throws -> HistoryCipher) throws {
         self.folder = folder
-        self.cipher = cipher
-        history = History()
+        let index = folder.appendingPathComponent("History.plist")
         try file.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if file.fileExists(atPath: index.path) {
-            let bytes = try Data(contentsOf: index)
+            let bytes = try Data(contentsOf: index, options: .mappedIfSafe)
             if HistoryCipher.isSealed(bytes) {
-                history = try cipher.open(History.self, data: bytes, name: index.lastPathComponent)
+                cipher = try makeCipher(false)
+                history = try Self.validated(cipher.open(History.self, data: bytes, name: index.lastPathComponent))
             } else {
-                try migrateLegacyIndex(bytes)
+                guard let legacy = try? PropertyListDecoder().decode(History.self, from: bytes) else {
+                    throw HistoryError.damaged
+                }
+                history = try Self.validated(legacy)
+                cipher = try makeCipher(true)
+                try migrateLegacyIndex()
             }
         } else {
-            try Self.requireEmptyLibrary(folder)
+            guard try !file.contentsOfDirectory(atPath: folder.path).contains(where: { $0.hasSuffix(".clip") }) else {
+                throw HistoryError.missingIndex
+            }
+            history = History()
+            cipher = try makeCipher(true)
             try cipher.write(history, to: index)
         }
         let live = Set(history.clips.map { payloadURL($0.storageID).lastPathComponent })
@@ -58,11 +57,17 @@ final class Library {
         }
     }
 
+    private static func validated(_ history: History) throws -> History {
+        guard (history.unpinnedLimit ?? 1) > 0,
+              history.clips.allSatisfy({ (0...byteLimit).contains($0.size) }) else { throw HistoryError.damaged }
+        return history
+    }
+
     private func payloadURL(_ id: UUID) -> URL { folder.appendingPathComponent(id.uuidString + ".clip") }
 
     /// Stage the new payloads under fresh IDs. The original files remain usable until the atomic index commit.
-    private func migrateLegacyIndex(_ bytes: Data) throws {
-        var legacy = try PropertyListDecoder().decode(History.self, from: bytes)
+    private func migrateLegacyIndex() throws {
+        var legacy = history
         var staged: [URL] = []
         var committed = false
         defer {
@@ -151,7 +156,7 @@ final class Library {
         var next = history
         let position = next.clips.firstIndex { $0.date <= clip.date } ?? next.clips.count
         next.clips.insert(clip, at: position)
-        Self.trim(&next, maxUnpinned: next.unpinnedLimit)
+        if clip.boards.isEmpty { Self.trim(&next, maxUnpinned: next.unpinnedLimit) }
         guard next.clips.contains(where: { $0.id == clip.id }) else { return nil }
         let url = payloadURL(clip.storageID)
         if let data = item.encrypted {
@@ -186,65 +191,73 @@ final class Library {
         let existing = position.map { history.clips[$0] }
         let category = existing?.privateKind ?? PrivateKind.classify(payload)
         guard includePrivate || category == nil else { return nil }
-        if let position, let existing, existing.matchingDigest != nil, existing.digest == digest,
+        var clip: Clip
+        var staged: URL?
+        if let existing, existing.matchingDigest != nil, existing.digest == digest,
            file.fileExists(atPath: payloadURL(existing.storageID).path) {
             if let bookmarks = payload.fileBookmarks {
-                let id = existing.id
                 var stored = try readPayload(existing.storageID)
                 for (index, data) in bookmarks { stored.saveBookmark(data, at: index) }
-                try savePayload(stored, for: id)
+                try savePayload(stored, for: existing.id)
             }
-            try update {
-                var clip = $0.clips.remove(at: position)
-                clip.date = .now
-                clip.source = source
-                clip.sourceBundleID = sourceBundleID
-                if let category { clip.protect(as: category) }
-                $0.clips.insert(clip, at: 0)
-                Self.trim(&$0, maxUnpinned: $0.unpinnedLimit)
+            clip = existing
+            clip.date = .now
+            clip.source = source
+        } else {
+            clip = Clipboard.describe(payload, source: source, digest: digest, id: existing?.id ?? UUID())
+            clip.matchingDigest = key
+            if let existing {
+                clip.boards = existing.boards
+                clip.customName = existing.customName
+                clip.payloadID = UUID()
             }
-            return history.clips.first
+            let url = payloadURL(clip.storageID)
+            try cipher.write(payload, to: url)
+            staged = url
         }
-        var clip = Clipboard.describe(payload, source: source, digest: digest, id: existing?.id ?? UUID())
-        clip.matchingDigest = key
         clip.sourceBundleID = sourceBundleID
-        if let existing {
-            clip.boards = existing.boards
-            clip.customName = existing.customName
-            clip.payloadID = UUID()
-        }
         if let category { clip.protect(as: category) }
-        let url = payloadURL(clip.storageID)
-        try cipher.write(payload, to: url)
         do {
             try update {
                 if let position { $0.clips.remove(at: position) }
                 $0.clips.insert(clip, at: 0)
-                Self.trim(&$0, maxUnpinned: $0.unpinnedLimit)
+                Self.trim(&$0, maxUnpinned: $0.unpinnedLimit, asOf: clip.date)
             }
         } catch {
-            try? file.removeItem(at: url)
+            if let staged { try? file.removeItem(at: staged) }
             throw error
         }
-        return history.clips.first
+        return clip
     }
 
     static func trimByCount(_ history: inout History, maxUnpinned: Int?) {
-        guard let maxUnpinned else { return }
-        let unpinned = history.clips.filter { $0.boards.isEmpty }.sorted { $0.date > $1.date }
-        guard unpinned.count > maxUnpinned else { return }
-        let dropIDs = Set(unpinned.dropFirst(maxUnpinned).map(\.id))
-        history.clips.removeAll { $0.boards.isEmpty && dropIDs.contains($0.id) }
+        guard let maxUnpinned, history.clips.count > maxUnpinned else { return }
+        trim(&history, maxUnpinned: maxUnpinned, byteBudget: .max)
     }
 
-    static func trim(_ history: inout History, maxUnpinned: Int?) {
-        trimByCount(&history, maxUnpinned: maxUnpinned)
-        let unpinned = history.clips.filter { $0.boards.isEmpty }.sorted { $0.date > $1.date }
+    /// Rank by date, preserving display order for ties. After a clock rollback, use
+    /// the observed history order until the clock catches up with future-dated clips.
+    static func trim(_ history: inout History, maxUnpinned: Int?, asOf now: Date = .now, byteBudget: Int = byteLimit) {
+        let cap = maxUnpinned ?? Int.max
+        var count = 0
         var bytes = 0
-        var keep = Set<UUID>()
-        for clip in unpinned {
+        for clip in history.clips where clip.boards.isEmpty {
+            count += 1
             bytes += clip.size
-            if bytes <= 256 * 1024 * 1024 { keep.insert(clip.id) }
+            if count > cap || bytes > byteBudget { break }
+        }
+        guard count > cap || bytes > byteBudget else { return }
+
+        var ranked = history.clips.filter { $0.boards.isEmpty }
+        if !ranked.contains(where: { $0.date > now }) {
+            ranked.sort { $0.date > $1.date }
+        }
+        var remaining = byteBudget
+        var keep = Set<UUID>()
+        for clip in ranked.prefix(cap) {
+            guard clip.size <= remaining else { break }
+            remaining -= clip.size
+            keep.insert(clip.id)
         }
         history.clips.removeAll { $0.boards.isEmpty && !keep.contains($0.id) }
     }

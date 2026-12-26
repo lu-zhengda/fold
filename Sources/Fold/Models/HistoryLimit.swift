@@ -31,7 +31,9 @@ enum HistoryLimit: String, CaseIterable, Identifiable, Equatable {
 
     private static let key = "historyLimit"
 
-    var persistedCap: Int? { maxUnpinned }
+    func isLower(than previous: HistoryLimit) -> Bool {
+        (maxUnpinned ?? .max) < (previous.maxUnpinned ?? .max)
+    }
 
     static func from(persistedCap: Int?) -> HistoryLimit {
         guard let persistedCap else { return .unlimited }

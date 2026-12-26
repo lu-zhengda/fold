@@ -25,7 +25,13 @@ final class ShelfStore: ObservableObject {
     }
     @Published var boardID: UUID? { didSet { if oldValue != boardID { resetResults() } } }
     @Published var query = "" { didSet { if oldValue != query { resetResults() } } }
-    @Published var selection: UUID? { didSet { if oldValue != selection { conceal() } } }
+    @Published var selection: UUID? {
+        didSet {
+            guard oldValue != selection else { return }
+            if previewID != nil && previewID != selection { previewID = nil }
+            conceal()
+        }
+    }
     @Published var notice: String?
     @Published var openCount = 0
     @Published var searchFocusRequest = 0
@@ -189,6 +195,8 @@ final class ShelfStore: ObservableObject {
     private func refreshResults() {
         visible = clips(matching: boardID, query: query)
         elsewhereCount = boardID != nil && visible.isEmpty && !query.isEmpty ? clips(matching: nil, query: query).count : 0
+        if let previewID, selected?.id != previewID { self.previewID = nil }
+        if visible.isEmpty && actionMenuOpen { actionMenuOpen = false }
         if let revealed, selected?.storageID != revealed.storageID { conceal() }
     }
 
@@ -574,20 +582,22 @@ final class ShelfStore: ObservableObject {
 
     func removeBoard(_ id: UUID) {
         guard id != Board.favorites.id else { return }
-        change {
-            $0.boards.removeAll { $0.id == id }
-            let targets = $0.clips.filter { $0.boards.contains(id) }.map(\.id)
-            var demotedIDs: [UUID] = []
-            for clipID in targets {
-                guard let index = $0.clips.firstIndex(where: { $0.id == clipID }) else { continue }
-                $0.clips[index].boards.remove(id)
-                if $0.clips[index].boards.isEmpty {
-                    demotedIDs.append(clipID)
+        change { state in
+            state.boards.removeAll { $0.id == id }
+            var demoted: [Clip] = []
+            var retained: [Clip] = []
+            let anchor = Date.now
+            for var clip in state.clips {
+                if clip.boards.remove(id) != nil && clip.boards.isEmpty {
+                    clip.date = anchor.addingTimeInterval(-TimeInterval(demoted.count) * 0.001)
+                    demoted.append(clip)
+                } else {
+                    retained.append(clip)
                 }
             }
-            demoteUnpinnedBlock(demotedIDs, in: &$0)
+            state.clips = demoted + retained
         }
-        if boardID == id { boardID = nil }
+        if boardID == id && !history.boards.contains(where: { $0.id == id }) { boardID = nil }
     }
 
     func clearUnpinned(_ scope: ClearScope? = nil) {
@@ -604,7 +614,7 @@ final class ShelfStore: ObservableObject {
         guard let library else { return }
         let cap = historyLimit.maxUnpinned
         let previousCap = previous.maxUnpinned
-        let lowered = Self.isStrictlyLowerCap(new: cap, than: previousCap)
+        let lowered = historyLimit.isLower(than: previous)
         do {
             try library.update { state in
                 state.unpinnedLimit = cap
@@ -620,14 +630,6 @@ final class ShelfStore: ObservableObject {
         }
     }
 
-    private static func isStrictlyLowerCap(new: Int?, than old: Int?) -> Bool {
-        capRank(new) < capRank(old)
-    }
-
-    private static func capRank(_ cap: Int?) -> Int {
-        cap ?? .max
-    }
-
     private func loadHistoryLimit(from cap: Int?) {
         loadingHistoryLimit = true
         historyLimit = HistoryLimit.from(persistedCap: cap)
@@ -637,30 +639,14 @@ final class ShelfStore: ObservableObject {
     private func bumpToFront(_ clip: Clip) {
         change {
             guard let index = $0.clips.firstIndex(where: { $0.id == clip.id }) else { return }
-            var item = $0.clips.remove(at: index)
-            item.date = .now
-            $0.clips.insert(item, at: 0)
+            moveToFront(at: index, in: &$0)
         }
     }
 
-    private func demoteToFront(at index: Int, in history: inout History) {
+    private func moveToFront(at index: Int, in history: inout History) {
         var item = history.clips.remove(at: index)
         item.date = .now
         history.clips.insert(item, at: 0)
-    }
-
-    private func demoteUnpinnedBlock(_ clipIDs: [UUID], in history: inout History) {
-        guard !clipIDs.isEmpty else { return }
-        var block: [Clip] = []
-        for id in clipIDs {
-            guard let index = history.clips.firstIndex(where: { $0.id == id }) else { continue }
-            block.append(history.clips.remove(at: index))
-        }
-        let anchor = Date.now
-        for index in block.indices {
-            block[index].date = anchor.addingTimeInterval(-TimeInterval(index) * 0.001)
-        }
-        history.clips.insert(contentsOf: block, at: 0)
     }
 
     func selectBoard(number: Int) {
@@ -677,12 +663,13 @@ final class ShelfStore: ObservableObject {
     func requestNewBoard() { createBoardRequest += 1 }
 
     func toggle(_ clip: Clip, on board: Board) {
+        guard history.boards.contains(where: { $0.id == board.id }) else { return }
         change {
             guard let index = $0.clips.firstIndex(where: { $0.id == clip.id }) else { return }
             if $0.clips[index].boards.contains(board.id) {
                 $0.clips[index].boards.remove(board.id)
                 if $0.clips[index].boards.isEmpty {
-                    demoteToFront(at: index, in: &$0)
+                    moveToFront(at: index, in: &$0)
                 }
             } else {
                 $0.clips[index].boards.insert(board.id)
@@ -698,6 +685,7 @@ final class ShelfStore: ObservableObject {
     }
 
     func delete(_ clip: Clip) {
+        guard history.clips.contains(where: { $0.id == clip.id && $0.storageID == clip.storageID }) else { return }
         let cards = visible
         let wasSelected = selected?.id == clip.id
         let snapshot = library?.deletionSnapshot(clip.id)

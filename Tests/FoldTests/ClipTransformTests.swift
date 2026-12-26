@@ -5,6 +5,17 @@ import XCTest
 @testable import Fold
 
 final class ClipTransformTests: XCTestCase {
+    func testPrettyJSONExpansionIsBoundedDuringDiscoveryAndRestore() {
+        let depth = 256
+        let raw = String(repeating: "[", count: depth) + String(repeating: "1,", count: 41_000)
+            + "0" + String(repeating: "]", count: depth)
+        XCTAssertLessThan(raw.utf8.count, ClipTransform.maxDiscoveryBytes)
+        XCTAssertFalse(ClipTransform.available(for: .text, text: raw).contains(.prettyJSON))
+        let payload = Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(raw.utf8)]])
+        let result = ClipTransform.apply(.prettyJSON, to: payload, clip: sampleClip(preview: "Nested JSON"))
+        XCTAssertNil(result?.utf8.count)
+    }
+
     func testColorParsingAndFormatConversions() throws {
         let lilac = try XCTUnwrap(ClipColor.parse("#A676ED"))
         XCTAssertEqual(lilac.rgbString, "rgb(166, 118, 237)")

@@ -407,6 +407,25 @@ final class CaptureWorkflowTests: XCTestCase {
         XCTAssertEqual(fixture.auth.requests, 2)
     }
 
+    func testUndoCannotRestoreDisabledImageTextIntoSearchOrDisk() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        XCTAssertTrue(Clipboard.write(try renderImage("Sample"), to: fixture.board))
+        store.capture(source: nil)
+        let image = try XCTUnwrap(store.selected)
+        store.indexRecognizedText("Orchard", for: image.storageID)
+        XCTAssertEqual(store.selected?.recognizedText, "Orchard")
+        store.delete(image)
+        store.preferences.recognizeText = false
+        store.undoDelete()
+        XCTAssertEqual(store.selected?.id, image.id)
+        XCTAssertNil(store.selected?.recognizedText)
+        XCTAssertNil(try Library(folder: fixture.folder).history.clips.first?.recognizedText)
+        store.query = "Orchard"
+        XCTAssertTrue(store.visible.isEmpty)
+    }
+
     private func renderImage(_ text: String) throws -> Payload {
         let label = Text(verbatim: text).font(.system(size: 48, weight: .medium))
             .foregroundStyle(Color.black).padding(44).background(Color.white)

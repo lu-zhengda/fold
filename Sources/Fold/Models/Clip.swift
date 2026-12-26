@@ -55,7 +55,10 @@ struct Clip: Identifiable, Codable, Equatable {
         if let customName {
             let name = customName.trimmingCharacters(in: .whitespacesAndNewlines)
             let firstLine = preview.drop(while: \.isNewline).prefix(160).prefix(while: { !$0.isNewline })
-            if name == firstLine || name == preview || !Self.safePrivateName(name) { self.customName = nil }
+            if name == firstLine.trimmingCharacters(in: .whitespacesAndNewlines) ||
+                name == preview.trimmingCharacters(in: .whitespacesAndNewlines) || !Self.safePrivateName(name) {
+                self.customName = nil
+            }
         }
         privateKind = category
         preview = category.title

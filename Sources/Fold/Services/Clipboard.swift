@@ -53,12 +53,17 @@ enum Clipboard {
 
     /// Writes a payload, restoring file bookmarks saved by earlier Fold versions when needed.
     static func write(_ payload: Payload, to board: NSPasteboard, concealed: Bool = false) -> Bool {
+        publish(payload, to: board, concealed: concealed) != nil
+    }
+
+    /// Carry the revision returned by clearContents through to expiry and paste delivery.
+    static func publish(_ payload: Payload, to board: NSPasteboard, concealed: Bool, replacing revision: Int? = nil) -> Int? {
         if payload.items.contains(where: { $0[NSPasteboard.PasteboardType.fileURL.rawValue] != nil }) {
             var files = payload
             do {
-                try FileClips.restore(&files, to: board, concealed: concealed || payload.concealed == true, authorize: { _ in nil })
-                return true
-            } catch { return false }
+                return try FileClips.restore(&files, to: board, concealed: concealed || payload.concealed == true,
+                                             canPublish: { revision == nil || board.changeCount == revision }, authorize: { _ in nil })
+            } catch { return nil }
         }
         let objects = payload.items.map { formats in
             let item = NSPasteboardItem()
@@ -66,8 +71,10 @@ enum Clipboard {
             if concealed || payload.concealed == true { item.setData(Data(), forType: concealedType) }
             return item
         }
-        board.clearContents()
-        return board.writeObjects(objects)
+        guard revision == nil || board.changeCount == revision else { return nil }
+        let written = board.clearContents()
+        guard board.writeObjects(objects), board.changeCount == written else { return nil }
+        return written
     }
 
     static func richText(in item: [String: Data]) -> String? {

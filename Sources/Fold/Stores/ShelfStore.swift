@@ -64,7 +64,7 @@ final class ShelfStore: ObservableObject {
             guard preferences != oldValue else { return }
             if smokeLibrary == nil {
                 if !preferences.includePrivate { pendingCopy?.includePrivate = false }
-                if let source = pendingCopy?.bundleID, preferences.excludedApps[source] != nil { pendingCopy = nil }
+                if let source = pendingCopy?.bundleID, preferences.excludedApps[source] != nil { pendingCopy?.skipCapture = true }
             }
             preferences.save(to: defaults)
             if preferences.sessionSeconds != oldValue.sessionSeconds { lockPrivateClips() }
@@ -77,9 +77,11 @@ final class ShelfStore: ObservableObject {
     @Published private(set) var resumeDate: Date?
     @Published var paused: Bool {
         didSet {
-            lastChange = pasteboard.changeCount
+            let revision = pasteboard.changeCount
+            if revision != lastChange { pendingCopy = nil }
+            lastChange = revision
             currentClipID = nil
-            pendingCopy = nil
+            pendingCopy?.skipCapture = true
             if paused && pasteStack.isRecording { pasteStack.isRecording = false }
             defaults.set(paused, forKey: "capturePaused")
             if !paused { resumeDate = nil; defaults.removeObject(forKey: "resumeDate") }
@@ -110,12 +112,13 @@ final class ShelfStore: ObservableObject {
     private var previousClipID: UUID?
     private var nextPrune = Date.distantPast
     private var undoTask: Task<Void, Never>?
-    private var lastChange: Int
+    private(set) var lastChange: Int
     private struct PendingCopy {
         let sourceName: String
         let bundleID: String?
         let prior: UUID?
         let deadline: ContinuousClock.Instant
+        var skipCapture = false
         var includePrivate: Bool
         var enqueueInStack: Bool
     }
@@ -264,18 +267,20 @@ final class ShelfStore: ObservableObject {
             noteCapture("denied")
             return
         }
-        guard smokeLibrary != nil || !paused, let library else { return }
+        guard let library else { return }
         let sources = [bundleID, retry?.bundleID].compactMap { $0 }
-        if smokeLibrary == nil, sources.contains(where: { preferences.excludedApps[$0] != nil }) { return }
+        let ignored = smokeLibrary == nil && (paused || sources.contains { preferences.excludedApps[$0] != nil })
         /// Paste Previous can open the shelf and sample twice before a writer finishes the same revision.
-        let copy = retry ?? PendingCopy(sourceName: sourceName, bundleID: bundleID, prior: prior,
+        var copy = retry ?? PendingCopy(sourceName: sourceName, bundleID: bundleID, prior: prior,
                                         deadline: now.advanced(by: .milliseconds(100)),
                                         includePrivate: smokeLibrary != nil || preferences.includePrivate,
                                         enqueueInStack: smokeLibrary == nil && pasteStack.isRecording)
+        if ignored { copy.skipCapture = true }
         if now < copy.deadline, board.types?.isEmpty == true {
             pendingCopy = copy
             return
         }
+        guard !copy.skipCapture else { return }
         guard board.changeCount == revision, let payload = Clipboard.read(board, includePrivate: copy.includePrivate),
               board.changeCount == revision else {
             noteCapture("unreadable")
@@ -312,6 +317,7 @@ final class ShelfStore: ObservableObject {
         recognitionTask?.cancel()
         recognitionTask = nil
         guard preferences.recognizeText else {
+            undoItem?.clip.recognizedText = nil
             change { history in
                 for index in history.clips.indices { history.clips[index].recognizedText = nil }
             }
@@ -362,14 +368,14 @@ final class ShelfStore: ObservableObject {
     /// Cache only action identifiers for the last menu, never decrypted text.
     private(set) var transformCache: (storageID: UUID, actions: [ClipTransform])?
 
-    private func isCurrentPublicClip(_ clip: Clip) -> Bool {
-        !clip.isPrivate && history.clips.contains {
-            $0.id == clip.id && $0.storageID == clip.storageID && !$0.isPrivate && $0.kind == clip.kind
+    func canDeliver(_ clip: Clip) -> Bool {
+        history.clips.contains {
+            $0.id == clip.id && $0.storageID == clip.storageID && $0.isPrivate == clip.isPrivate && $0.kind == clip.kind
         }
     }
 
     func menuTransforms(for clip: Clip) -> [ClipTransform] {
-        guard isCurrentPublicClip(clip), clip.kind != .files, clip.kind != .image,
+        guard !clip.isPrivate, canDeliver(clip), clip.kind != .files, clip.kind != .image,
               clip.size <= ClipTransform.maxDiscoveryBytes else { return [] }
         if let cached = transformCache, cached.storageID == clip.storageID { return cached.actions }
         guard let payload = previewPayload(clip), let text = Clipboard.plainText(payload) else { return [] }
@@ -379,7 +385,7 @@ final class ShelfStore: ObservableObject {
     }
 
     func previewPayload(_ clip: Clip) -> Payload? {
-        guard isCurrentPublicClip(clip) else { return nil }
+        guard !clip.isPrivate, canDeliver(clip) else { return nil }
         return try? library?.payload(for: clip.id)
     }
 
@@ -470,9 +476,11 @@ final class ShelfStore: ObservableObject {
         }
     }
 
-    func restore(_ requested: Clip, grant: PrivateGrant? = nil, plainText: Bool = false, transform: ClipTransform? = nil, authorizeFile: (URL) -> URL?) -> Bool {
+    func restore(_ requested: Clip, grant: PrivateGrant? = nil, plainText: Bool = false, transform: ClipTransform? = nil,
+                 canPublish: () -> Bool = { true }, authorizeFile: (URL) -> URL?) -> Bool {
         guard let library, let clip = history.clips.first(where: { $0.id == requested.id && $0.storageID == requested.storageID }) else { return false }
-        let prior = pasteboard.changeCount == lastChange ? currentClipID : nil
+        let revision = pasteboard.changeCount
+        let prior = revision == lastChange ? currentClipID : nil
         let activeTransform = transform ?? (plainText ? .plainText : nil)
         do {
             var payload: Payload
@@ -499,23 +507,33 @@ final class ShelfStore: ObservableObject {
                     payload = Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]])
                 }
             }
+            let sensitive = clip.isPrivate || (activeTransform != nil && PrivateKind.classify(payload) != nil)
+            let written: Int
             if clip.kind == .files && activeTransform == nil {
                 let bookmarks = payload.fileBookmarks
-                let revision = pasteboard.changeCount
-                try FileClips.restore(&payload, to: pasteboard, concealed: clip.isPrivate, canPublish: {
-                    guard grant?.revoked != true, pasteboard.changeCount == revision else { return false }
+                written = try FileClips.restore(&payload, to: pasteboard, concealed: clip.isPrivate, canPublish: {
+                    guard canPublish(), grant?.revoked != true, pasteboard.changeCount == revision else { return false }
                     return history.clips.contains { $0.storageID == clip.storageID && $0.isPrivate == clip.isPrivate }
                 }, authorize: authorizeFile)
                 updatedBookmarks = payload.fileBookmarks != bookmarks
-            } else if !Clipboard.write(payload, to: pasteboard, concealed: clip.isPrivate) {
+            } else if canPublish(), let published = Clipboard.publish(payload, to: pasteboard, concealed: sensitive, replacing: revision) {
+                written = published
+            } else {
                 message("Couldn’t copy this clip.")
                 return false
             }
-            lastChange = pasteboard.changeCount
+            lastChange = written
             pendingCopy = nil
-            remember(clip.id, after: prior)
-            if clip.isPrivate { expiry.arm(seconds: preferences.clipboardSeconds) } else { expiry.cancel() }
-            if updatedBookmarks { try library.savePayload(payload, for: clip.id) }
+            if activeTransform == nil || payload.digest == clip.digest {
+                remember(clip.id, after: prior)
+            } else {
+                currentClipID = nil
+            }
+            if sensitive { expiry.arm(revision: written, seconds: preferences.clipboardSeconds) } else { expiry.cancel() }
+            if updatedBookmarks {
+                do { try library.savePayload(payload, for: clip.id) }
+                catch { message("Copied, but Fold couldn’t save file access for next time.") }
+            }
             bumpToFront(clip)
             return true
         } catch CocoaError.userCancelled {
@@ -710,8 +728,10 @@ final class ShelfStore: ObservableObject {
             self.undoItem = nil
             undoTask?.cancel()
             history = library.history
-            if let restored { selection = restored }
-            else { message("Newer clips filled your history limit. The clip couldn’t be restored.") }
+            if let restored {
+                selection = restored
+                if undoItem.clip.kind == .image && preferences.recognizeText { updateRecognition() }
+            } else { message("Newer clips filled your history limit. The clip couldn’t be restored.") }
         } catch { message("Couldn’t restore the deleted clip.") }
     }
 

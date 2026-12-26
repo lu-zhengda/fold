@@ -6,6 +6,48 @@ import XCTest
 /// Runs the real FoldDelegate against a private pasteboard, a stubbed key press and a made-up front app.
 @MainActor
 final class PasteStackDelegateTests: XCTestCase {
+    func testNewProtectionBeforeDeliveryStopsThePasteAndKeepsTheSlot() async throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        try rig.queue(["First", "Second"])
+        let first = try XCTUnwrap(rig.store.nextStackEntry)
+        rig.press()
+        await rig.untilBoardHolds("First")
+        rig.store.protect(first.clip)
+        await rig.wait("protection change reported") { !rig.feedback.messages.isEmpty }
+        XCTAssertEqual(rig.attempts, 0)
+        XCTAssertEqual(rig.store.nextStackEntry?.id, first.id)
+        XCTAssertTrue(rig.store.nextStackEntry?.clip.isPrivate == true)
+    }
+
+    func testForeignWriteDuringAuthenticationStopsHeldPresses() async throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        let first = try rig.shelf.copy("Private", concealed: true)
+        rig.store.enqueueInStack(first)
+        try rig.queue(["Next"])
+        rig.shelf.auth.onVerify = { [weak rig] in rig?.write("Foreign") }
+        rig.press()
+        rig.press()
+        await rig.wait("change reported") { !rig.feedback.messages.isEmpty }
+        XCTAssertEqual(rig.feedback.messages, ["Clipboard changed. Try again."])
+        XCTAssertEqual(rig.board.string(forType: .string), "Foreign")
+        XCTAssertEqual(rig.attempts, 0)
+        XCTAssertEqual(rig.store.stackEntries.count, 2)
+    }
+
+    func testRepeatedPreviousRespectsTheFirstReadersAllowance() async throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        try rig.shelf.copy("Earlier")
+        try rig.shelf.copy("Latest")
+        rig.readDelayMilliseconds = 150
+        rig.afterPost = { $0.delegate.pastePrevious() }
+        rig.delegate.pastePrevious()
+        await rig.wait("both reads") { rig.pasted.count == 2 }
+        XCTAssertEqual(rig.pasted, ["Earlier", "Latest"])
+    }
+
     func testHeldPressCannotConsumeAReplacementQueue() async throws {
         let rig = try StackRig()
         defer { rig.finish() }

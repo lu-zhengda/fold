@@ -9,9 +9,9 @@ final class ClipboardExpiry {
 
     init(board: NSPasteboard) { self.board = board }
 
-    func arm(seconds: Int) {
+    func arm(revision: Int, seconds: Int) {
         cancel()
-        revision = board.changeCount
+        self.revision = revision
         timer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(1, min(seconds, 600))))
             guard !Task.isCancelled else { return }

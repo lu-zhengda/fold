@@ -43,9 +43,10 @@ enum FileClips {
         return (saved, stale)
     }
 
+    @discardableResult
     static func restore(_ payload: inout Payload, to board: NSPasteboard, concealed: Bool = false,
                         canPublish: () -> Bool = { true },
-                        authorize: (URL) -> URL?) throws {
+                        authorize: (URL) -> URL?) throws -> Int {
         let staging = NSPasteboard.withUniqueName()
         defer { staging.releaseGlobally() }
         var urls: [URL] = []
@@ -76,10 +77,10 @@ enum FileClips {
             urls.append(url)
         }
 
-        guard canPublish() else { throw CocoaError(.userCancelled) }
-        guard !urls.isEmpty, publish(urls, to: board, concealed: concealed) else {
+        guard !urls.isEmpty, let written = try publish(urls, to: board, concealed: concealed, canPublish: canPublish) else {
             throw RestoreError("macOS couldn’t put the selected files on the clipboard.")
         }
+        return written
     }
 
     private static func canShare(_ url: URL, on staging: NSPasteboard) throws -> Bool {
@@ -103,8 +104,7 @@ enum FileClips {
     }
 
     /// Publishes file URLs and verifies each item round-trips through the pasteboard server.
-    private static func publish(_ urls: [URL], to board: NSPasteboard, concealed: Bool) -> Bool {
-        board.clearContents()
+    private static func publish(_ urls: [URL], to board: NSPasteboard, concealed: Bool, canPublish: () -> Bool) throws -> Int? {
         let objects: [NSPasteboardWriting] = urls.map { url in
             guard concealed else { return url as NSURL }
             let item = NSPasteboardItem()
@@ -112,14 +112,17 @@ enum FileClips {
             item.setData(Data(), forType: Clipboard.concealedType)
             return item
         }
+        guard canPublish() else { throw CocoaError(.userCancelled) }
+        let written = board.clearContents()
         guard board.writeObjects(objects),
               board.types?.contains(.fileURL) == true,
-              let items = board.pasteboardItems, items.count == urls.count else { return false }
-        return zip(items, urls).allSatisfy { item, expected in
+              let items = board.pasteboardItems, items.count == urls.count else { return nil }
+        let matches = zip(items, urls).allSatisfy { item, expected in
             guard let data = item.data(forType: .fileURL),
                   let received = URL(dataRepresentation: data, relativeTo: nil) else { return false }
             return received.standardizedFileURL == expected.standardizedFileURL
         }
+        return matches && board.changeCount == written ? written : nil
     }
 
     private struct RestoreError: LocalizedError {

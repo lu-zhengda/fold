@@ -367,13 +367,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
     /// Hides the shelf and yields activation back to the app that owned focus before Fold opened.
     private func hide() {
         dismissPanel()
-        if NSApp.isActive {
-            if let target, !target.isTerminated {
-                NSApp.yieldActivation(to: target)
-                target.activate(from: .current, options: [])
-            }
-            NSApp.hide(nil)
-        }
+        system.returnFocus(target)
     }
 
     private var allowsInsertion: Bool {
@@ -442,7 +436,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             dismissPanel()
-            NSWorkspace.shared.open(url)
+            system.openLink(url)
         case .files:
             let urls = store.existingFileURLs(for: clip)
             guard !urls.isEmpty else {
@@ -450,7 +444,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             dismissPanel()
-            NSWorkspace.shared.activateFileViewerSelecting(urls)
+            system.revealFiles(urls)
         default:
             break
         }
@@ -585,9 +579,14 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
 
     private func use(_ clip: Clip, copyOnly: Bool = false, plainText: Bool = false, transform: ClipTransform? = nil, previous: Bool = false) {
         guard !store.authenticating, !choosingFile else { return }
+        if !previous { store.capture() }
+        guard !store.copyPending, store.lastChange == store.currentRevision else {
+            feedback.show("Clipboard changed. Try again.")
+            return
+        }
         let destination = !copyOnly && canPaste ? target : nil
         let explainCopy = !canPaste && !UserDefaults.standard.bool(forKey: "explainedCopy")
-        let revision = store.currentRevision
+        let revision = store.lastChange
         let selection = store.selected?.storageID
         guard !stackPasting else {
             feedback.show("Paste Stack is still pasting. Try again.")

@@ -4,13 +4,15 @@ import AppKit
 @MainActor
 final class ClipboardExpiry {
     private let board: NSPasteboard
+    private(set) var sourceID: UUID?
     private var revision: Int?
     private var timer: Task<Void, Never>?
 
     init(board: NSPasteboard) { self.board = board }
 
-    func arm(revision: Int, seconds: Int) {
+    func arm(sourceID: UUID, revision: Int, seconds: Int) {
         cancel()
+        self.sourceID = sourceID
         self.revision = revision
         timer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(1, min(seconds, 600))))
@@ -22,6 +24,7 @@ final class ClipboardExpiry {
     func cancel() {
         timer?.cancel()
         timer = nil
+        sourceID = nil
         revision = nil
     }
 

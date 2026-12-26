@@ -4,6 +4,77 @@ import XCTest
 
 @MainActor
 final class RecoveryTests: XCTestCase {
+    func testDeletionClearsSensitiveTransformsOnlyWhileOwned() async throws {
+        for derived in [false, true] {
+            for clear in [false, true] {
+                for foreign in [false, true] {
+                    let fixture = try SampleShelf()
+                    defer { fixture.finish() }
+                    let store = fixture.store
+                    let text = "Verification code 123456"
+                    if derived {
+                        try fixture.copy(Data(text.utf8).base64EncodedString())
+                    } else {
+                        let rich = Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8),
+                                                    NSPasteboard.PasteboardType.html.rawValue: Data("<b>Sample</b>".utf8)]])
+                        XCTAssertTrue(Clipboard.write(rich, to: fixture.board))
+                        store.capture(source: nil)
+                    }
+                    let clip = try XCTUnwrap(store.selected)
+                    let grant = await store.authorize(clip, reason: "Test")
+                    XCTAssertTrue(store.restore(clip, grant: grant, transform: derived ? .decodeBase64 : .plainText, authorizeFile: { _ in nil }))
+                    XCTAssertEqual(fixture.board.string(forType: .string), text)
+                    XCTAssertTrue(fixture.board.types?.contains(Clipboard.concealedType) == true)
+                    XCTAssertNil(store.previousClip)
+                    if foreign {
+                        fixture.board.clearContents()
+                        fixture.board.setString("New", forType: .string)
+                    }
+                    if clear { store.clearUnpinned() } else { store.delete(clip) }
+                    XCTAssertEqual(fixture.board.string(forType: .string), foreign ? "New" : nil)
+                }
+            }
+        }
+    }
+
+    func testPlainTextHonorsRemovedProtection() async throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let clip = try fixture.copy("Verification code 123456")
+        await fixture.store.removeProtection(clip)
+        let unlocked = try XCTUnwrap(fixture.store.selected)
+        XCTAssertFalse(unlocked.isPrivate)
+        XCTAssertTrue(fixture.store.restore(unlocked, plainText: true, authorizeFile: { _ in nil }))
+        XCTAssertFalse(fixture.board.types?.contains(Clipboard.concealedType) == true)
+        fixture.store.lockPrivateClips()
+        XCTAssertEqual(fixture.board.string(forType: .string), "Verification code 123456")
+    }
+
+    func testPauseBeforePollPreservesUnfinishedCut() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        fixture.board.clearContents()
+        store.paused = true
+        store.paused = false
+        store.capture(source: nil)
+        XCTAssertTrue(store.copyPending)
+        fixture.board.setString("Skipped", forType: .string)
+        store.capture(source: nil)
+        XCTAssertFalse(store.copyPending)
+        XCTAssertTrue(store.history.clips.isEmpty)
+    }
+
+    func testDuplicateBoardIDsRejectBeforeCleanup() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let index = fixture.folder.appendingPathComponent("History.plist")
+        let original = try fixture.copy("Keep")
+        try Library.testCipher.write(History(boards: [.favorites, .favorites]), to: index)
+        XCTAssertThrowsError(try Library(folder: fixture.folder))
+        XCTAssertEqual(try Clipboard.plainText(fixture.library.payload(for: original.id)), "Keep")
+    }
+
     func testIgnoredWriterStillOwnsItsGracePeriod() throws {
         let fixture = try SampleShelf()
         defer { fixture.finish() }
@@ -104,7 +175,7 @@ final class RecoveryTests: XCTestCase {
         let payload = Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data("Private".utf8)]])
         XCTAssertNil(Clipboard.publish(payload, to: board, concealed: true, replacing: old))
         let expiry = ClipboardExpiry(board: board)
-        expiry.arm(revision: old, seconds: 60)
+        expiry.arm(sourceID: UUID(), revision: old, seconds: 60)
         expiry.clear()
         XCTAssertEqual(board.string(forType: .string), "Foreign")
     }

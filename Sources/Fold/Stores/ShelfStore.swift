@@ -17,6 +17,10 @@ final class ShelfStore: ObservableObject {
             if let cached = transformCache, !history.clips.contains(where: { $0.storageID == cached.storageID && !$0.isPrivate }) {
                 transformCache = nil
             }
+            /// A transform can have an owner even when Paste Previous cannot replay it.
+            if let owner = expiry.sourceID, !history.clips.contains(where: { $0.id == owner }) {
+                expiry.clear()
+            }
             searchIndex.update(history.clips)
             pruneStack()
             unpinnedCount = HistoryStats.unpinnedCount(history)
@@ -78,7 +82,12 @@ final class ShelfStore: ObservableObject {
     @Published var paused: Bool {
         didSet {
             let revision = pasteboard.changeCount
-            if revision != lastChange { pendingCopy = nil }
+            if revision != lastChange {
+                pendingCopy = pasteboard.types?.isEmpty == true
+                    ? PendingCopy(sourceName: "Clipboard", bundleID: nil, prior: nil, deadline: .now.advanced(by: .milliseconds(100)),
+                                  skipCapture: true, includePrivate: false, enqueueInStack: false)
+                    : nil
+            }
             lastChange = revision
             currentClipID = nil
             pendingCopy?.skipCapture = true
@@ -507,7 +516,8 @@ final class ShelfStore: ObservableObject {
                     payload = Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]])
                 }
             }
-            let sensitive = clip.isPrivate || (activeTransform != nil && PrivateKind.classify(payload) != nil)
+            let derived = activeTransform != nil && activeTransform != .plainText
+            let sensitive = clip.isPrivate || (derived && PrivateKind.classify(payload) != nil)
             let written: Int
             if clip.kind == .files && activeTransform == nil {
                 let bookmarks = payload.fileBookmarks
@@ -529,7 +539,7 @@ final class ShelfStore: ObservableObject {
             } else {
                 currentClipID = nil
             }
-            if sensitive { expiry.arm(revision: written, seconds: preferences.clipboardSeconds) } else { expiry.cancel() }
+            if sensitive { expiry.arm(sourceID: clip.id, revision: written, seconds: preferences.clipboardSeconds) } else { expiry.cancel() }
             if updatedBookmarks {
                 do { try library.savePayload(payload, for: clip.id) }
                 catch { message("Copied, but Fold couldn’t save file access for next time.") }
@@ -624,7 +634,6 @@ final class ShelfStore: ObservableObject {
         removeByHand { $0.clips.removeAll { $0.boards.isEmpty && (scope?.includes($0) ?? true) } }
         if let currentClipID, !history.clips.contains(where: { $0.id == currentClipID }) {
             self.currentClipID = nil
-            expiry.clear()
         }
     }
 
@@ -709,7 +718,7 @@ final class ShelfStore: ObservableObject {
         let snapshot = library?.deletionSnapshot(clip.id)
         removeByHand { $0.clips.removeAll { $0.id == clip.id } }
         guard !history.clips.contains(where: { $0.id == clip.id }) else { return }
-        if currentClipID == clip.id { currentClipID = nil; expiry.clear() }
+        if currentClipID == clip.id { currentClipID = nil }
         undoTask?.cancel()
         undoItem = snapshot
         undoTask = Task { [weak self] in

@@ -6,6 +6,114 @@ import XCTest
 /// Runs the real FoldDelegate against a private pasteboard, a stubbed key press and a made-up front app.
 @MainActor
 final class PasteStackDelegateTests: XCTestCase {
+    func testShelfRefusesUnfinishedCutBeforeFirstPoll() throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        try rig.shelf.copy("Selected")
+        let revision = rig.board.clearContents()
+        try rig.shelfKey(open: false)
+        XCTAssertEqual(rig.feedback.messages, ["Clipboard changed. Try again."])
+        XCTAssertEqual(rig.board.changeCount, revision)
+        XCTAssertTrue(rig.delegate.panel.isVisible)
+    }
+
+    func testQuickOpenDoesNotReturnFocusToPasteTarget() throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        let link = try XCTUnwrap(URL(string: "https://\(UUID().uuidString)/item"))
+        try rig.shelf.copy(link.absoluteString)
+        try rig.shelfKey(open: true)
+        XCTAssertFalse(rig.delegate.panel.isVisible)
+        let file = rig.shelf.folder.appendingPathComponent("Sample.txt")
+        try Data([1]).write(to: file)
+        XCTAssertTrue(Clipboard.write(FileClips.capture([file]), to: rig.board))
+        rig.store.capture(source: nil)
+        rig.store.selection = rig.store.history.clips.first?.id
+        try rig.shelfKey(open: true)
+        XCTAssertFalse(rig.delegate.panel.isVisible)
+        XCTAssertEqual(rig.launches.map(\.lastPathComponent), ["item", "Sample.txt"])
+        XCTAssertEqual(rig.focusReturns, 0)
+    }
+
+    func testStackRechecksSlotAtPublication() async throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        try rig.queue(["Queued"])
+        try rig.shelf.copy("Current")
+        rig.press()
+        rig.onFrontCheck = { $0.store.clearStack() }
+        await rig.wait("slot removed") { rig.queued.isEmpty }
+        XCTAssertEqual(rig.board.string(forType: .string), "Current")
+        XCTAssertEqual(rig.attempts, 0)
+    }
+
+    func testPreviousRechecksRevisionAtPublication() async throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        try rig.shelf.copy("Earlier")
+        try rig.shelf.copy("Current")
+        rig.delegate.pastePrevious()
+        rig.onFrontCheck = { $0.write("Foreign") }
+        await rig.wait("destination checked") { rig.onFrontCheck == nil }
+        XCTAssertEqual(rig.board.string(forType: .string), "Foreign")
+        XCTAssertEqual(rig.attempts, 0)
+    }
+
+    func testPreviousRechecksProtectionBeforePosting() async throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        let earlier = try rig.shelf.copy("Earlier")
+        try rig.shelf.copy("Current")
+        rig.delegate.pastePrevious()
+        await rig.untilBoardHolds("Earlier")
+        rig.store.protect(earlier)
+        await rig.wait("delivery decision") { !rig.feedback.messages.isEmpty || rig.attempts > 0 }
+        XCTAssertEqual(rig.attempts, 0)
+        XCTAssertEqual(rig.feedback.messages, ["Clip changed. Try again."])
+    }
+
+    func testNewProtectionBeforeDeliveryStopsThePasteAndKeepsTheSlot() async throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        try rig.queue(["First", "Second"])
+        let first = try XCTUnwrap(rig.store.nextStackEntry)
+        rig.press()
+        await rig.untilBoardHolds("First")
+        rig.store.protect(first.clip)
+        await rig.wait("protection change reported") { !rig.feedback.messages.isEmpty }
+        XCTAssertEqual(rig.attempts, 0)
+        XCTAssertEqual(rig.store.nextStackEntry?.id, first.id)
+        XCTAssertTrue(rig.store.nextStackEntry?.clip.isPrivate == true)
+    }
+
+    func testForeignWriteDuringAuthenticationStopsHeldPresses() async throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        let first = try rig.shelf.copy("Private", concealed: true)
+        rig.store.enqueueInStack(first)
+        try rig.queue(["Next"])
+        rig.shelf.auth.onVerify = { [weak rig] in rig?.write("Foreign") }
+        rig.press()
+        rig.press()
+        await rig.wait("change reported") { !rig.feedback.messages.isEmpty }
+        XCTAssertEqual(rig.feedback.messages, ["Clipboard changed. Try again."])
+        XCTAssertEqual(rig.board.string(forType: .string), "Foreign")
+        XCTAssertEqual(rig.attempts, 0)
+        XCTAssertEqual(rig.store.stackEntries.count, 2)
+    }
+
+    func testRepeatedPreviousRespectsTheFirstReadersAllowance() async throws {
+        let rig = try StackRig()
+        defer { rig.finish() }
+        try rig.shelf.copy("Earlier")
+        try rig.shelf.copy("Latest")
+        rig.readDelayMilliseconds = 150
+        rig.afterPost = { $0.delegate.pastePrevious() }
+        rig.delegate.pastePrevious()
+        await rig.wait("both reads") { rig.pasted.count == 2 }
+        XCTAssertEqual(rig.pasted, ["Earlier", "Latest"])
+    }
+
     func testHeldPressCannotConsumeAReplacementQueue() async throws {
         let rig = try StackRig()
         defer { rig.finish() }
@@ -450,6 +558,9 @@ private final class StackRig {
     var front = FakeApp(pid: 900_001)
     var postSucceeds = true
     var trusted = true
+    var onFrontCheck: ((StackRig) -> Void)?
+    var launches: [URL] = []
+    var focusReturns = 0
     var readDelayMilliseconds = 20
     var afterPost: ((StackRig) -> Void)?
     var afterRead: ((StackRig) -> Void)?
@@ -467,9 +578,18 @@ private final class StackRig {
         _ = NSApplication.shared
         shelf = try SampleShelf()
         delegate = FoldDelegate(store: shelf.store, system: PasteSystem(
-            frontmostApp: { [weak self] in self?.front },
+            frontmostApp: { [weak self] in
+                guard let self else { return nil }
+                let check = onFrontCheck
+                onFrontCheck = nil
+                check?(self)
+                return front
+            },
             isTrusted: { [weak self] in self?.trusted ?? false },
-            postPaste: { [weak self] _ in self?.receivePaste() ?? false }
+            postPaste: { [weak self] _ in self?.receivePaste() ?? false },
+            openLink: { [weak self] in self?.launches.append($0) },
+            revealFiles: { [weak self] in self?.launches.append(contentsOf: $0) },
+            returnFocus: { [weak self] _ in self?.focusReturns += 1 }
         ), feedback: feedback)
         delegate.installPanel()
         if observePanel { delegate.observeStack() }
@@ -488,6 +608,18 @@ private final class StackRig {
         afterPost?(self)
         afterPost = nil
         return true
+    }
+
+    func shelfKey(open: Bool) throws {
+        let panel = try XCTUnwrap(delegate.panel)
+        panel.setFrame(NSRect(x: -20_000, y: -20_000, width: Metrics.panelWidth, height: Metrics.panelHeight), display: false)
+        panel.orderBack(nil)
+        let key = open ? "o" : "\r"
+        let event = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: open ? .command : [], timestamp: 0, windowNumber: panel.windowNumber,
+            context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: UInt16(open ? kVK_ANSI_O : kVK_Return)
+        ))
+        XCTAssertNil(delegate.handle(event))
     }
 
     func press() { delegate.handleStackShortcut() }
@@ -514,6 +646,7 @@ private final class StackRig {
     }
 
     func finish() {
+        delegate.panel?.orderOut(nil)
         delegate.stackPanel.hide()
         shelf.finish()
     }

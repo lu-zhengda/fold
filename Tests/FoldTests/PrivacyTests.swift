@@ -106,8 +106,15 @@ final class PrivacyTests: XCTestCase {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let provider = TestKeys()
-        let library = try Library.open(folder: folder, keychain: provider)
-        let clip = try XCTUnwrap(library.record(sample("example"), source: "Notes"))
+        let clip: Clip
+        do {
+            let library = try Library.open(folder: folder, keychain: provider)
+            clip = try XCTUnwrap(library.record(sample("example"), source: "Notes"))
+            XCTAssertThrowsError(try Library.open(folder: folder, keychain: provider)) { error in
+                guard case HistoryError.inUse = error else { return XCTFail("Expected exclusive ownership") }
+            }
+            XCTAssertEqual(try library.payload(for: clip.id).items, sample("example").items)
+        }
         let original = provider.existing
         XCTAssertEqual(provider.creations, 1)
         let index = folder.appendingPathComponent("History.plist")

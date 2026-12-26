@@ -407,6 +407,39 @@ final class CaptureWorkflowTests: XCTestCase {
         XCTAssertEqual(fixture.auth.requests, 2)
     }
 
+    func testUndoCannotRestoreDisabledImageTextIntoSearchOrDisk() throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        XCTAssertTrue(Clipboard.write(try renderImage("Sample"), to: fixture.board))
+        store.capture(source: nil)
+        let image = try XCTUnwrap(store.selected)
+        store.indexRecognizedText("Orchard", for: image.storageID)
+        XCTAssertEqual(store.selected?.recognizedText, "Orchard")
+        store.delete(image)
+        store.preferences.recognizeText = false
+        store.undoDelete()
+        XCTAssertEqual(store.selected?.id, image.id)
+        XCTAssertNil(store.selected?.recognizedText)
+        XCTAssertNil(try Library(folder: fixture.folder).history.clips.first?.recognizedText)
+        store.query = "Orchard"
+        XCTAssertTrue(store.visible.isEmpty)
+    }
+
+    func testUndoRestartsInterruptedRecognition() async throws {
+        let fixture = try SampleShelf()
+        defer { fixture.finish() }
+        let store = fixture.store
+        XCTAssertTrue(Clipboard.write(try renderImage("Orchard Library"), to: fixture.board))
+        store.capture(source: nil)
+        let clip = try XCTUnwrap(store.selected)
+        store.delete(clip)
+        await store.recognitionTask?.value
+        store.undoDelete()
+        await store.recognitionTask?.value
+        XCTAssertTrue(store.selected?.recognizedText?.contains("Orchard") == true)
+    }
+
     private func renderImage(_ text: String) throws -> Payload {
         let label = Text(verbatim: text).font(.system(size: 48, weight: .medium))
             .foregroundStyle(Color.black).padding(44).background(Color.white)

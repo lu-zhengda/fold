@@ -18,4 +18,15 @@ struct PasteSystem {
         }
         return true
     }
+    var openLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    var revealFiles: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
+    var returnFocus: (NSRunningApplication?) -> Void = { target in
+        if NSApp.isActive {
+            if let target, !target.isTerminated {
+                NSApp.yieldActivation(to: target)
+                target.activate(from: .current, options: [])
+            }
+            NSApp.hide(nil)
+        }
+    }
 }

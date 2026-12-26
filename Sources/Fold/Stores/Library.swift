@@ -1,7 +1,7 @@
 import Foundation
 
 struct DeletedClip {
-    let clip: Clip
+    var clip: Clip
     fileprivate let encrypted: Data?
 }
 
@@ -14,10 +14,23 @@ final class Library {
 
     private static let byteLimit = 256 * 1024 * 1024
 
+    /// Lock the directory because atomic index replacement changes the index inode.
+    /// Closing the descriptor (including on process exit) releases the lock.
+    private var directoryLock: FileHandle?
+
     static func open(folder: URL, keychain: any HistoryKeyProvider = HistoryKeychain()) throws -> Library {
-        try Library(folder: folder) { create in
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let descriptor = Darwin.open(folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_EXLOCK | O_NONBLOCK)
+        guard descriptor >= 0 else {
+            if errno == EWOULDBLOCK { throw HistoryError.inUse }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let lock = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        let library = try Library(folder: folder) { create in
             HistoryCipher(key: try keychain.key(create: create))
         }
+        library.directoryLock = lock
+        return library
     }
 
     convenience init(folder: URL, cipher: HistoryCipher) throws {
@@ -50,17 +63,29 @@ final class Library {
             cipher = try makeCipher(true)
             try cipher.write(history, to: index)
         }
-        let live = Set(history.clips.map { payloadURL($0.storageID).lastPathComponent })
+        let live = Set(history.clips.map(\.storageID))
         for url in try file.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        where url.pathExtension == "clip" && UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil && !live.contains(url.lastPathComponent) {
-            try file.removeItem(at: url)
+        where url.pathExtension == "clip" {
+            guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent), !live.contains(id),
+                  try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
+            try removePayload(at: url)
         }
     }
 
     private static func validated(_ history: History) throws -> History {
         guard (history.unpinnedLimit ?? 1) > 0,
+              Set(history.clips.map(\.id)).count == history.clips.count,
+              Set(history.clips.map(\.storageID)).count == history.clips.count,
+              Set(history.boards.map(\.id)).count == history.boards.count,
               history.clips.allSatisfy({ (0...byteLimit).contains($0.size) }) else { throw HistoryError.damaged }
         return history
+    }
+
+    /// Never recurse into a directory that happens to have a payload name.
+    private func removePayload(at url: URL) throws {
+        if unlink(url.path) != 0 && errno != ENOENT {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
     }
 
     private func payloadURL(_ id: UUID) -> URL { folder.appendingPathComponent(id.uuidString + ".clip") }
@@ -71,7 +96,7 @@ final class Library {
         var staged: [URL] = []
         var committed = false
         defer {
-            if !committed { for url in staged { try? file.removeItem(at: url) } }
+            if !committed { for url in staged { try? removePayload(at: url) } }
         }
         var clips: [Clip] = []
         var positions: [String: Int] = [:]
@@ -167,7 +192,7 @@ final class Library {
             try update { $0 = next }
             return clip.id
         } catch {
-            if item.encrypted != nil { try? file.removeItem(at: url) }
+            if item.encrypted != nil { try? removePayload(at: url) }
             throw error
         }
     }
@@ -180,11 +205,13 @@ final class Library {
         let retained = Set(next.clips.map(\.storageID))
         let removed = history.clips.filter { !retained.contains($0.storageID) }
         history = next
-        for clip in removed { try? file.removeItem(at: payloadURL(clip.storageID)) }
+        for clip in removed { try? removePayload(at: payloadURL(clip.storageID)) }
     }
 
     @discardableResult
     func record(_ payload: Payload, source: String, sourceBundleID: String? = nil, includePrivate: Bool = true) throws -> Clip? {
+        guard !payload.items.isEmpty, !payload.items.contains(where: \.isEmpty),
+              payload.size <= Self.byteLimit else { throw HistoryError.damaged }
         let digest = payload.digest
         let key = payload.textDigest ?? digest
         let position = history.clips.firstIndex { $0.matchingDigest == key || $0.digest == digest }
@@ -194,9 +221,8 @@ final class Library {
         var clip: Clip
         var staged: URL?
         if let existing, existing.matchingDigest != nil, existing.digest == digest,
-           file.fileExists(atPath: payloadURL(existing.storageID).path) {
+           var stored = try? readPayload(existing.storageID) {
             if let bookmarks = payload.fileBookmarks {
-                var stored = try readPayload(existing.storageID)
                 for (index, data) in bookmarks { stored.saveBookmark(data, at: index) }
                 try savePayload(stored, for: existing.id)
             }
@@ -224,7 +250,7 @@ final class Library {
                 Self.trim(&$0, maxUnpinned: $0.unpinnedLimit, asOf: clip.date)
             }
         } catch {
-            if let staged { try? file.removeItem(at: staged) }
+            if let staged { try? removePayload(at: staged) }
             throw error
         }
         return clip

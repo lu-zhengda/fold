@@ -3,6 +3,7 @@ import Foundation
 import Security
 
 enum HistoryError: LocalizedError {
+    case inUse
     case missingKey
     case keychain(OSStatus)
     case damaged
@@ -11,6 +12,7 @@ enum HistoryError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .inUse: "Another copy of Fold is using this history. Quit it and try again."
         case .missingKey: "The encryption key is missing. Restore the original login keychain to open this history."
         case .keychain: "Fold can’t access its encryption key. Unlock your login keychain and try again."
         case .damaged: "Fold couldn’t verify the encrypted history. Check the original keychain and history files."

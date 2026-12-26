@@ -27,3 +27,14 @@ Run `swift test --filter <test name>` with any name below. The named pasteboard 
 - `testLongClipNamesHaveBoundedLayoutAlternatives` keeps the full 1,001-word title as the first option and caps the total at 64. This checks the work directly without a machine-dependent timing threshold.
 
 Accessibility, authentication and paste destinations use test doubles in the deterministic tests. Actual Finder grants and the receiving app’s paste timing still need a Mac. The [Finder keyboard check](../README.md#finder-keyboard-check) covers the manual path.
+
+## Restart and delivery boundaries
+
+Run `swift test --filter RecoveryTests` for the disk and clipboard model. The model reopens the encrypted library after each of 64 capture attempts. It checks the retained IDs and order, sticky protection across equivalent copies, access without a grant, and one payload per live clip. Separate cases simulate a failed index replacement and an interrupted cleanup. These are filesystem states that a restart can encounter. They do not simulate hardware failure or power loss.
+
+- Only one running copy of Fold can own a history directory. A second launch reports the conflict before migration or cleanup. Duplicate clip, payload or board IDs stop loading. Copying the same content again repairs a damaged payload while retaining the clip ID and pins.
+- The stack order preference survives a restart. Queue slots, recording, Paste Previous and private grants are session state. A queued slot references a clip, so a later equivalent copy can update its formats.
+- Paste Previous falls back to the shelf when a transformed value has no exact history entry for its source. Derived text that looks private gets the same clipboard marker and expiry as a private restore. Turning off image recognition also clears extracted text from pending Undo.
+- A paused or excluded writer still gets the original 100 ms to finish an empty revision. Paste commands respect the same 500 ms read allowance after automatic insertion. Fold checks the written revision and the clip’s protection before posting. Opening a link or revealing a file dismisses the shelf without reactivating the previous paste destination.
+
+macOS offers no atomic compare-and-replace for the pasteboard and no receipt for a posted paste. A writer can still intervene between the final check and the operation. A destination can read after the allowance. Copies replaced entirely between polls cannot be reconstructed.

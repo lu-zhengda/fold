@@ -367,13 +367,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
     /// Hides the shelf and yields activation back to the app that owned focus before Fold opened.
     private func hide() {
         dismissPanel()
-        if NSApp.isActive {
-            if let target, !target.isTerminated {
-                NSApp.yieldActivation(to: target)
-                target.activate(from: .current, options: [])
-            }
-            NSApp.hide(nil)
-        }
+        system.returnFocus(target)
     }
 
     private var allowsInsertion: Bool {
@@ -441,16 +435,16 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
                 store.message("Couldn’t open this link.")
                 return
             }
-            hide()
-            NSWorkspace.shared.open(url)
+            dismissPanel()
+            system.openLink(url)
         case .files:
             let urls = store.existingFileURLs(for: clip)
             guard !urls.isEmpty else {
                 store.message("The original file is unavailable.")
                 return
             }
-            hide()
-            NSWorkspace.shared.activateFileViewerSelecting(urls)
+            dismissPanel()
+            system.revealFiles(urls)
         default:
             break
         }
@@ -541,10 +535,13 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         if let app = press.app, let front = system.frontmostApp(), front != .current, front != app {
             return "The active app changed. Try again."
         }
-        guard store.restore(queued.clip, grant: grant, plainText: press.plainText, authorizeFile: authorizeFile) else {
+        guard store.restore(queued.clip, grant: grant, plainText: press.plainText, canPublish: {
+            actionID == request && isQueued(queued.id) && store.currentRevision == press.revision
+        }, authorizeFile: authorizeFile) else {
             return "Couldn’t restore the queued clip."
         }
-        let revision = store.currentRevision
+        let revision = store.lastChange
+        guard store.currentRevision == revision else { return "Clipboard changed. Try again." }
         for index in stackPresses.indices where stackPresses[index].revision == press.revision {
             stackPresses[index].revision = revision
         }
@@ -563,6 +560,7 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .milliseconds(45))
             guard store.currentRevision == revision else { return "Clipboard changed. Try again." }
             guard actionID == request, isQueued(queued.id) else { return nil }
+            guard store.canDeliver(queued.clip) else { return "Clip changed. Try again." }
             guard !app.isTerminated, allowsInsertion, system.isTrusted() else { break }
             guard system.frontmostApp()?.processIdentifier == app.processIdentifier else { continue }
             guard system.postPaste(app) else { break }
@@ -581,9 +579,14 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
 
     private func use(_ clip: Clip, copyOnly: Bool = false, plainText: Bool = false, transform: ClipTransform? = nil, previous: Bool = false) {
         guard !store.authenticating, !choosingFile else { return }
+        if !previous { store.capture() }
+        guard !store.copyPending, store.lastChange == store.currentRevision else {
+            feedback.show("Clipboard changed. Try again.")
+            return
+        }
         let destination = !copyOnly && canPaste ? target : nil
         let explainCopy = !canPaste && !UserDefaults.standard.bool(forKey: "explainedCopy")
-        let revision = store.currentRevision
+        let revision = store.lastChange
         let selection = store.selected?.storageID
         guard !stackPasting else {
             feedback.show("Paste Stack is still pasting. Try again.")
@@ -593,6 +596,12 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         actionID = request
         store.conceal()
         Task { @MainActor in
+            await waitUntilClipboardIsRead()
+            guard actionID == request, previous || (panel.isVisible && selection == store.selected?.storageID) else { return }
+            guard revision == store.currentRevision else {
+                feedback.show("Clipboard changed. Try again.")
+                return
+            }
             var grant: PrivateGrant?
             if clip.isPrivate {
                 let reason = destination == nil ? "Copy a private clip with Fold." : "Paste a private clip into \(destination?.localizedName ?? "the previous app")."
@@ -611,13 +620,16 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
                 feedback.show("The active app changed. Try again.")
                 return
             }
-            guard store.restore(clip, grant: grant, plainText: plainText, transform: transform, authorizeFile: authorizeFile) else {
+            guard store.restore(clip, grant: grant, plainText: plainText, transform: transform, canPublish: {
+                actionID == request && store.currentRevision == revision
+            }, authorizeFile: authorizeFile) else {
                 if previous { feedback.show("Couldn’t restore the previous clip.") }
                 return
             }
+            let written = store.lastChange
             if !previous { hide() }
             if let destination {
-                pasteWhenActive(destination, revision: store.currentRevision, attempts: 12)
+                pasteWhenActive(destination, clip: clip, revision: written, attempts: 12)
             } else {
                 feedback.show(explainCopy ? "Copied. Press ⌘V to paste." : "Copied")
                 if explainCopy { UserDefaults.standard.set(true, forKey: "explainedCopy") }
@@ -625,12 +637,16 @@ final class FoldDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func pasteWhenActive(_ app: NSRunningApplication, revision: Int, attempts: Int) {
+    private func pasteWhenActive(_ app: NSRunningApplication, clip: Clip, revision: Int, attempts: Int) {
         clipboardNeededUntil = .now.advanced(by: Self.readAllowance)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.045) { [weak self] in
             guard let self, store.currentRevision == revision else { return }
+            guard store.canDeliver(clip) else {
+                feedback.show("Clip changed. Try again.")
+                return
+            }
             guard system.frontmostApp()?.processIdentifier == app.processIdentifier else {
-                if attempts > 1 && !app.isTerminated { pasteWhenActive(app, revision: revision, attempts: attempts - 1) }
+                if attempts > 1 && !app.isTerminated { pasteWhenActive(app, clip: clip, revision: revision, attempts: attempts - 1) }
                 else { feedback.show("Copied. Press ⌘V to paste.") }
                 return
             }

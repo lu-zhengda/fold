@@ -5,7 +5,7 @@ let package = Package(
     name: "Fold",
     platforms: [.macOS("26.0")],
     products: [.executable(name: "Fold", targets: ["Fold"])],
-    dependencies: [.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1")],
+    dependencies: [.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.1")],
     targets: [
         .executableTarget(
             name: "Fold",

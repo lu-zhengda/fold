@@ -28,8 +28,8 @@ for section in Why What\ changed Blast\ Radius Verification; do
     fi
 done
 
-if ! printf '%s\n' "$PR_BODY" | grep -qE '^Fixes[[:space:]]+ZHE-[0-9]+[[:space:]]*$'; then
-    echo "PR body must include a Fixes ZHE-<n> line." >&2
+if ! printf '%s\n' "$PR_BODY" | grep -qE '^(Refs|Fixes)[[:space:]]+ZHE-[0-9]+[[:space:]]*$'; then
+    echo "PR body must include a Refs ZHE-<n> or Fixes ZHE-<n> line." >&2
     exit 1
 fi
 

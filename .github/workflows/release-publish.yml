@@ -184,7 +184,7 @@ jobs:
             dist/checksums.txt
             dist/appcast.xml
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
       - name: Delete the temporary keychain and keys
         if: always()

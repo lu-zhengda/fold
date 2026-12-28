@@ -100,7 +100,9 @@ Keep the matching Keychain and history files together when moving Macs or restor
 
 ## Verify
 
-Run the same source checks as CI on a Mac with Xcode installed.
+With [Gitleaks 8.30.1](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1) on your PATH, run `./script/lint-secrets.sh` in a full clone. Like CI’s `secret-scan` job, it checks all local Git refs and the working tree with redaction enabled.
+
+Run the app checks on a Mac with Xcode installed.
 
 ```sh
 ./script/verify.sh

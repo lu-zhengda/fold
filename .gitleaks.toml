@@ -1,0 +1,4 @@
+title = "Fold secret scan"
+
+[extend]
+useDefault = true

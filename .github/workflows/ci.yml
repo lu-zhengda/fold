@@ -74,16 +74,20 @@ jobs:
         run: ./script/verify.sh --launch
       - name: Upload Swift test coverage
         if: ${{ !cancelled() && hashFiles('.build/verification/coverage.json') != '' }}
+        continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: swift-coverage
+          retention-days: 3
           path: .build/verification/coverage.json
           include-hidden-files: true
           if-no-files-found: error
       - name: Upload Fold UI previews
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: fold-previews
+          retention-days: 3
           path: .build/verification/fold-previews/*.png
           if-no-files-found: ignore

@@ -26,6 +26,8 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 for file in script/*.sh; do bash -n "$file"; done
+ruby script/check-artifact-uploads.rb
+ruby script/test-artifact-uploads.rb
 script/test-package.sh
 swiftlint lint --strict --config .swiftlint.yml
 swift script/launch-smoke.swift --self-test

@@ -1,5 +1,9 @@
 # Fold — agent guide
 
+Goals: [docs/goals.md](docs/goals.md).
+
+Design principles for UI work: [docs/design.md](docs/design.md).
+
 Fold is a local-only macOS clipboard-history app (Swift 5.10, SwiftPM). It lives in the menu bar and shows recent clips in a split view. There is no network access, accounts, or telemetry.
 
 ## Repository layout

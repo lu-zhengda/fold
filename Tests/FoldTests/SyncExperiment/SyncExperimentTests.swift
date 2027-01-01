@@ -89,6 +89,12 @@ final class SyncExperimentTests: XCTestCase {
         second.enable(pairing: PairingSeed())
         XCTAssertThrowsError(try second.pull(from: zone))
         XCTAssertTrue(second.visible.isEmpty)
+        var version = Data(seed.pairingCard.prefix(33))
+        version[0] = 2
+        let zero = Data([1]) + Data(count: 32)
+        for body in [version, zero] {
+            XCTAssertNil(PairingSeed(pairingCard: body + SHA256.hash(data: body).prefix(4)))
+        }
         var damaged = seed.pairingCard
         damaged[1] ^= 1
         XCTAssertNil(PairingSeed(pairingCard: damaged))
@@ -137,11 +143,12 @@ final class SyncExperimentTests: XCTestCase {
         XCTAssertTrue(first.visible.isEmpty)
     }
 
-    private func fixture(_ id: UUID, _ text: String, padding: UInt8 = 0) throws -> Data {
+    private func fixture(_ id: UUID, _ text: String, padding: UInt8 = 0, mutate: (inout Data) -> Void = { _ in }) throws -> Data {
         var frame = Data(id.uuidString.utf8)
         frame.append(contentsOf: [0, UInt8(text.utf8.count)])
         frame.append(contentsOf: text.utf8)
         frame.append(Data(repeating: padding, count: 4_096 - text.utf8.count))
+        mutate(&frame)
         let box = try AES.GCM.seal(frame, using: seed.recordKey, authenticating: Data("Fold.sync.v1".utf8))
         return try XCTUnwrap(box.combined)
     }
@@ -162,9 +169,45 @@ final class SyncExperimentTests: XCTestCase {
         second.enable(pairing: seed)
         try second.pull(from: zone)
         XCTAssertEqual(second.visible, [safe: sample])
-        zone.append(try fixture(safe, "", padding: 1))
-        XCTAssertThrowsError(try second.pull(from: zone))
-        XCTAssertEqual(second.visible, [safe: sample])
+        let replay = MemoryZone()
+        replay.append(try fixture(conflict, "Pear"))
+        try first.pull(from: replay)
+        XCTAssertEqual(first.visible, [safe: sample])
+        try first.delete(safe, from: zone)
+        try second.pull(from: zone)
+        XCTAssertTrue(second.visible.isEmpty)
+    }
+
+    func testMislabeledTextRejectedInBothDirections() throws {
+        first.enable(pairing: seed)
+        for text in ["https://example.org", "#ff00aa", "func orchard() {}"] {
+            let value = payload(text)
+            XCTAssertNil(try first.share(clip(value), payload: value, to: zone))
+            zone.append(try fixture(UUID(), text))
+        }
+        try first.pull(from: zone)
+        XCTAssertTrue(first.visible.isEmpty)
+    }
+
+    func testMalformedFramesRejectTheWholeBatch() throws {
+        second.enable(pairing: seed)
+        let safe = UUID()
+        zone.append(try fixture(safe, sample))
+        try second.pull(from: zone)
+        let malformed = [
+            try fixture(safe, "", padding: 1),
+            try fixture(safe, "x") { $0[38] = 255 },
+            try fixture(safe, "x") { $0[36] = 17 },
+            try fixture(safe, "x") { $0[0] = 90 },
+            Data()
+        ]
+        for record in malformed {
+            let batch = MemoryZone()
+            batch.append(try fixture(safe, ""))
+            batch.append(record)
+            XCTAssertThrowsError(try second.pull(from: batch))
+            XCTAssertEqual(second.visible, [safe: sample])
+        }
     }
 
     func testDeletionWinsAcrossReorderingReplayAndOfflineAdds() throws {

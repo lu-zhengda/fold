@@ -76,7 +76,8 @@ final class SyncExperiment {
               payload.concealed != true, payload.fileBookmarks == nil,
               payload.items.count == 1, let item = payload.items.first, item.count == 1,
               let bytes = item[NSPasteboard.PasteboardType.string.rawValue],
-              let text = Self.allowedText(bytes), clip.digest == payload.digest else { return nil }
+              (1...Self.capacity).contains(bytes.count), let text = String(data: bytes, encoding: .utf8),
+              Self.allowed(text), clip.digest == payload.digest else { return nil }
         let id = UUID()
         zone.append(try seal(id, bytes: bytes, key: key))
         visible[id] = text
@@ -90,10 +91,10 @@ final class SyncExperiment {
         visible[id] = nil
     }
 
-    private static func allowedText(_ bytes: Data) -> String? {
-        guard (1...capacity).contains(bytes.count), let text = String(data: bytes, encoding: .utf8),
-              PrivateKind.classify(text) == nil else { return nil }
-        return text
+    private static func allowed(_ text: String) -> Bool {
+        guard PrivateKind.classify(text) == nil else { return false }
+        let payload = Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]])
+        return Clipboard.describe(payload, source: "", digest: "").kind == .text
     }
 
     /// Fixed-width plaintext hides text length and operation. Zero length means delete.
@@ -125,12 +126,13 @@ final class SyncExperiment {
             guard length <= Self.capacity, frame.dropFirst(38 + length).allSatisfy({ $0 == 0 }) else {
                 throw Failure.invalidRecord
             }
+            let bytes = frame.dropFirst(38).prefix(length)
+            guard let text = String(data: bytes, encoding: .utf8) else { throw Failure.invalidRecord }
             if length == 0 {
                 deleted.insert(id)
                 next[id] = nil
             } else if !deleted.contains(id), !blocked.contains(id) {
-                let bytes = Data(frame.dropFirst(38).prefix(length))
-                if let text = Self.allowedText(bytes), next[id].map({ $0.utf8.elementsEqual(bytes) }) ?? true {
+                if Self.allowed(text), next[id].map({ $0.utf8.elementsEqual(bytes) }) ?? true {
                     next[id] = text
                 } else {
                     /// Quarantine reclassified or conflicting additions locally, regardless of delivery order.

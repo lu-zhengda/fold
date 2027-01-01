@@ -374,7 +374,7 @@ struct FoldSettingsView: View {
             changed: { store.recordingShortcut = $0 },
             warn: { shortcutWarning = $0 }
         )
-        .frame(width: 132, height: 28)
+        .frame(width: 194, height: 28)
     }
 
     private var capture: some View {

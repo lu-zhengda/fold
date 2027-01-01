@@ -408,6 +408,14 @@ struct FoldSettingsView: View {
                         .toggleStyle(.switch).labelsHidden()
                 }
                 caption("Recognize text on this Mac. Fold skips private images and removes recognized text when you turn this off.")
+                hairline
+                labeledRow(symbol: "text.magnifyingglass", title: "Search by Meaning") {
+                    Toggle("Search by Meaning", isOn: $store.preferences.semanticSearch)
+                        .toggleStyle(.switch).labelsHidden()
+                }
+                caption(store.semanticUnavailable
+                    ? "English embeddings are unavailable on this Mac. Keyword search still finds public clips."
+                    : "Experimental English search and topic labels for recent clips. Private clips stay out of search. Turning this off clears the in-memory index.")
             }
             historyCard
             card {
@@ -506,7 +514,9 @@ struct FoldSettingsView: View {
                 labeledRow(symbol: "eye.slash", title: "Private Previews") {
                     Text("Hidden").foregroundStyle(GlassInk.readable)
                 }
-                caption("Search by name, source or category. Reveal shows a clip for up to 15 seconds. Copy and paste work while the preview stays hidden.")
+                caption(store.preferences.semanticSearch
+                    ? "Search by Meaning excludes private clips. Clear the search field to browse them. Reveal shows a clip for up to 15 seconds."
+                    : "Search by name, source or category. Reveal shows a clip for up to 15 seconds. Copy and paste work while the preview stays hidden.")
             }
             card {
                 labeledRow(symbol: "touchid", title: "Require Authentication") {

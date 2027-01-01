@@ -5,11 +5,11 @@ struct ClipSearchIndex {
     private var documents: [UUID: SearchDocument] = [:]
     private(set) var repeatedTitles: Set<String> = []
 
-    mutating func update(_ clips: [Clip]) {
+    mutating func update(_ clips: [Clip], publicOnly: Bool = false) {
         var next = [UUID: SearchDocument](minimumCapacity: clips.count)
         var titles = Set<String>()
         repeatedTitles.removeAll(keepingCapacity: true)
-        for clip in clips {
+        for clip in clips where !publicOnly || !clip.isPrivate {
             let document: SearchDocument
             if let saved = documents[clip.id], saved.represents(clip) {
                 document = saved
@@ -83,7 +83,13 @@ struct ClipQuery {
         return text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
     }
 
-    func results(in clips: [Clip], board: UUID?, index: ClipSearchIndex? = nil) -> [Clip] {
+    var semanticText: String? {
+        guard types.allSatisfy({ ["", "text", "image", "link", "url"].contains($0) }),
+              !terms.isEmpty, (3...256).contains(phrase.utf8.count), phrase.contains(where: \.isLetter) else { return nil }
+        return phrase
+    }
+
+    func results(in clips: [Clip], board: UUID?, index: ClipSearchIndex? = nil, scores: [UUID: Double]? = nil) -> [Clip] {
         if raw.isEmpty {
             guard let board else { return clips }
             return clips.filter { $0.boards.contains(board) }
@@ -91,15 +97,22 @@ struct ClipQuery {
         var exact: [Clip] = []
         var partial: [Clip] = []
         var fuzzy: [Clip] = []
+        var related: [(Clip, Double)] = []
         for clip in clips where board.map({ clip.boards.contains($0) }) ?? true {
-            switch match(clip, document: index?[clip.id]) {
+            if scores != nil && clip.isPrivate { continue }
+            let document = index?[clip.id]
+            switch match(clip, document: document) {
             case .exact: exact.append(clip)
             case .partial: partial.append(clip)
             case .fuzzy: fuzzy.append(clip)
-            case .none: break
+            case .none:
+                if let score = scores?[clip.id], passesFilters(clip, document: document) {
+                    related.append((clip, score))
+                }
             }
         }
-        return exact + partial + fuzzy
+        let extra = related.sorted { $0.1 > $1.1 }.prefix(5).map { $0.0 }
+        return exact + partial + fuzzy + extra
     }
 
     func matches(_ clip: Clip) -> Bool { match(clip, document: nil) != .none }
@@ -119,11 +132,17 @@ struct ClipQuery {
 
     private enum Rank { case exact, partial, fuzzy, none }
 
+    private func passesFilters(_ clip: Clip, document: SearchDocument?) -> Bool {
+        guard types.allSatisfy({ matchesType($0, clip) }) else { return false }
+        return apps.allSatisfy { app in
+            app.isEmpty || (document?.normalizedSource ?? Self.normalize(clip.source)).range(of: app, options: .literal) != nil
+        }
+    }
+
     private func match(_ clip: Clip, document: SearchDocument?) -> Rank {
         if raw.isEmpty { return .exact }
-        guard types.allSatisfy({ matchesType($0, clip) }) else { return .none }
+        guard passesFilters(clip, document: document) else { return .none }
         let entry = document ?? SearchDocument(clip)
-        guard apps.allSatisfy({ $0.isEmpty || entry.normalizedSource.range(of: $0, options: .literal) != nil }) else { return .none }
         if terms.isEmpty || entry.normalized.range(of: phrase, options: .literal) != nil { return .exact }
         var result = Rank.partial
         for (index, term) in terms.enumerated() {

@@ -21,14 +21,15 @@ final class ShelfStore: ObservableObject {
             if let owner = expiry.sourceID, !history.clips.contains(where: { $0.id == owner }) {
                 expiry.clear()
             }
-            searchIndex.update(history.clips)
+            searchIndex.update(history.clips, publicOnly: preferences.semanticSearch)
+            if preferences.semanticSearch { rebuildSemantics() }
             pruneStack()
             unpinnedCount = HistoryStats.unpinnedCount(history)
             refreshResults()
         }
     }
     @Published var boardID: UUID? { didSet { if oldValue != boardID { resetResults() } } }
-    @Published var query = "" { didSet { if oldValue != query { resetResults() } } }
+    @Published var query = "" { didSet { if oldValue != query { updateSemanticQuery(); resetResults() } } }
     @Published var selection: UUID? {
         didSet {
             guard oldValue != selection else { return }
@@ -74,6 +75,15 @@ final class ShelfStore: ObservableObject {
             if preferences.sessionSeconds != oldValue.sessionSeconds { lockPrivateClips() }
             if preferences.retentionDays != oldValue.retentionDays { pruneByAge() }
             if preferences.recognizeText != oldValue.recognizeText { updateRecognition() }
+            if preferences.semanticSearch != oldValue.semanticSearch {
+                searchIndex.update(history.clips, publicOnly: preferences.semanticSearch)
+                rebuildSemantics()
+                updateSemanticQuery()
+                resetResults()
+            } else if preferences.semanticSearch && preferences.recognizeText != oldValue.recognizeText {
+                rebuildSemantics()
+                refreshResults()
+            }
             if preferences.compact != oldValue.compact { previewID = nil; expanded = false; conceal() }
             if preferences.stackOrder != oldValue.stackOrder { pasteStack.order = preferences.stackOrder }
         }
@@ -213,7 +223,86 @@ final class ShelfStore: ObservableObject {
     }
 
     func clips(matching board: UUID?, query rawQuery: String) -> [Clip] {
-        ClipQuery(rawQuery).results(in: history.clips, board: board, index: searchIndex)
+        var scores: [UUID: Double]?
+        if preferences.semanticSearch {
+            scores = rawQuery == query ? queryVector.map { semantics.scores(for: $0) } ?? [:] : [:]
+        }
+        return ClipQuery(rawQuery).results(in: history.clips, board: board, index: searchIndex, scores: scores)
+    }
+
+    private var encoder: SentenceEncoder?
+    private var semantics = SemanticIndex()
+    private var encodedQuery: String?
+    private var queryVector: [Double]?
+    private(set) var indexingTask: Task<Void, Never>?
+    private(set) var queryTask: Task<Void, Never>?
+    @Published private(set) var semanticUnavailable = false
+
+    func topic(for clip: Clip) -> String? {
+        guard !clip.isPrivate, let entry = semantics.entries[clip.id], entry.storageID == clip.storageID else { return nil }
+        return entry.topic
+    }
+
+    private func updateSemanticQuery() {
+        let text = preferences.semanticSearch && !semanticUnavailable ? ClipQuery(query).semanticText : nil
+        guard text != encodedQuery else { return }
+        encodedQuery = text
+        queryTask?.cancel()
+        queryTask = nil
+        queryVector = nil
+        guard let encoder, let text else { return }
+        queryTask = Task { [weak self] in
+            guard let vector = await encoder.vector(text), !Task.isCancelled, let self else { return }
+            queryVector = vector
+            objectWillChange.send()
+            refreshResults()
+        }
+    }
+
+    private func rebuildSemantics() {
+        indexingTask?.cancel()
+        indexingTask = nil
+        guard preferences.semanticSearch else {
+            encoder = nil
+            semantics = SemanticIndex()
+            semanticUnavailable = false
+            return
+        }
+        guard !semanticUnavailable else { return }
+        let encoder = self.encoder ?? SentenceEncoder()
+        self.encoder = encoder
+        let ocr = preferences.recognizeText
+        let pending = semantics.reconcile(history.clips, ocr: ocr)
+        guard !pending.isEmpty || semantics.topics.isEmpty else { return }
+        indexingTask = Task(priority: .utility) { [weak self] in
+            let available = await encoder.available
+            guard !Task.isCancelled else { return }
+            guard available else {
+                self?.semanticUnavailable = true
+                self?.updateSemanticQuery()
+                return
+            }
+            if self?.semantics.topics.isEmpty == true {
+                let topics = await encoder.topics()
+                guard !Task.isCancelled else { return }
+                self?.semantics.topics = topics
+            }
+            for (offset, index) in pending.enumerated() {
+                guard !Task.isCancelled, let self, history.clips.indices.contains(index) else { return }
+                let clip = history.clips[index]
+                guard let text = SemanticIndex.input(clip, ocr: ocr) else { continue }
+                let vector = await encoder.vector(text)
+                guard !Task.isCancelled else { return }
+                semantics.insert(clip, ocr: ocr, vector: vector)
+                if offset % 32 == 0 { publishSemantics() }
+            }
+            if !Task.isCancelled { self?.publishSemantics() }
+        }
+    }
+
+    private func publishSemantics() {
+        objectWillChange.send()
+        if queryVector != nil { refreshResults() }
     }
 
     func start() {

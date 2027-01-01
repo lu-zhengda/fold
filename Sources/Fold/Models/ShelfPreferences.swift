@@ -45,6 +45,7 @@ struct ShelfPreferences: Codable, Equatable {
     var retentionDays = 0
     var excludedApps: [String: String] = [:]
     var compact = false
+    var semanticSearch = false
     var recognizeText = true
     var shelfShortcut = GlobalShortcut.shelf
     var previousShortcut: GlobalShortcut?
@@ -61,6 +62,7 @@ struct ShelfPreferences: Codable, Equatable {
         case retentionDays
         case excludedApps
         case compact
+        case semanticSearch
         case recognizeText
         case shelfShortcut
         case previousShortcut
@@ -79,6 +81,7 @@ struct ShelfPreferences: Codable, Equatable {
         retentionDays = try container.decodeIfPresent(Int.self, forKey: .retentionDays) ?? 0
         excludedApps = try container.decodeIfPresent([String: String].self, forKey: .excludedApps) ?? [:]
         compact = try container.decodeIfPresent(Bool.self, forKey: .compact) ?? false
+        semanticSearch = try container.decodeIfPresent(Bool.self, forKey: .semanticSearch) ?? false
         recognizeText = try container.decodeIfPresent(Bool.self, forKey: .recognizeText) ?? true
         shelfShortcut = try container.decodeIfPresent(GlobalShortcut.self, forKey: .shelfShortcut) ?? .shelf
         previousShortcut = try container.decodeIfPresent(GlobalShortcut.self, forKey: .previousShortcut)
@@ -97,6 +100,7 @@ struct ShelfPreferences: Codable, Equatable {
         try container.encode(retentionDays, forKey: .retentionDays)
         try container.encode(excludedApps, forKey: .excludedApps)
         try container.encode(compact, forKey: .compact)
+        if semanticSearch { try container.encode(true, forKey: .semanticSearch) }
         try container.encode(recognizeText, forKey: .recognizeText)
         try container.encode(shelfShortcut, forKey: .shelfShortcut)
         try container.encodeIfPresent(previousShortcut, forKey: .previousShortcut)

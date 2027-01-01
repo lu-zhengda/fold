@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct ClipCard: View {
     let clip: Clip
+    var topic: String?
     var query = ""
     var canPaste = false
     var drawsFill = true
@@ -40,7 +41,7 @@ struct ClipCard: View {
                     WordFitText(text: clip.listTitle, emphasized: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .reportFrame("card-title")
-                    WordFitText(text: "\(clip.source) · \(clip.detail) · \(clip.ageText)", size: 11)
+                    WordFitText(text: "\(clip.source) · \(topic ?? clip.detail) · \(clip.ageText)", size: 11)
                         .foregroundStyle(GlassInk.readable)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .reportFrame("card-meta")

@@ -42,6 +42,11 @@ final class ShortcutRecorderTests: XCTestCase {
         XCTAssertEqual(button.accessibilityValue() as? String, "⌃⌥V")
         XCTAssertEqual(changes, [true, false])
         XCTAssertTrue(applied.isEmpty)
+
+        button.begin()
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertEqual(button.title, "Change ⌃⌥V…")
+        XCTAssertEqual(changes, [true, false, true, false])
     }
 
     @MainActor
@@ -68,9 +73,14 @@ final class ShortcutRecorderTests: XCTestCase {
         var warnings: [String?] = []
         var changes: [Bool] = []
         var applied: [GlobalShortcut] = []
+        var availabilityChecks: [[Bool]] = []
         button.recorder = ShortcutRecorder(
             label: "Paste Previous shortcut", shortcut: nil, conflicts: [.shelf],
-            apply: { applied.append($0) }, changed: { changes.append($0) }, warn: { warnings.append($0) }
+            apply: { applied.append($0) }, changed: { changes.append($0) }, warn: { warnings.append($0) },
+            isAvailable: {
+                availabilityChecks.append(changes)
+                return false
+            }
         )
 
         button.begin()
@@ -89,6 +99,7 @@ final class ShortcutRecorderTests: XCTestCase {
 
         XCTAssertEqual(applied, [GlobalShortcut(code: UInt16(kVK_ANSI_B), modifiers: UInt32(controlKey), key: "B")])
         XCTAssertEqual(changes, [true, false])
+        XCTAssertEqual(availabilityChecks, [[true, false]])
         XCTAssertEqual(warnings.count, 4)
         XCTAssertNil(try XCTUnwrap(warnings.last))
     }

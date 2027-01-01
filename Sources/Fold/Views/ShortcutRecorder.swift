@@ -9,6 +9,7 @@ struct ShortcutRecorder: NSViewRepresentable {
     let apply: (GlobalShortcut) -> Void
     let changed: (Bool) -> Void
     let warn: (String?) -> Void
+    var isAvailable: () -> Bool = { true }
 
     func makeNSView(context: Context) -> RecorderButton {
         let button = RecorderButton(title: "", target: nil, action: nil)
@@ -88,12 +89,12 @@ struct ShortcutRecorder: NSViewRepresentable {
             recording = true
             recorder?.warn(nil)
             recorder?.changed(true)
-            NotificationCenter.default.addObserver(self, selector: #selector(finish), name: NSWindow.didResignKeyNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(cancel), name: NSWindow.didResignKeyNotification, object: window)
             refresh()
             if let toolTip { announce(toolTip) }
         }
 
-        @objc func finish() {
+        func finish() {
             guard recording else { return }
             recording = false
             NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
@@ -101,7 +102,8 @@ struct ShortcutRecorder: NSViewRepresentable {
             refresh()
         }
 
-        private func cancel() {
+        @objc private func cancel() {
+            guard recording else { return }
             finish()
             announce("Shortcut recording canceled.")
         }
@@ -112,13 +114,13 @@ struct ShortcutRecorder: NSViewRepresentable {
         }
 
         private func announce(_ message: String) {
-            NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [
+            NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
                 .announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
             ])
         }
 
         override func resignFirstResponder() -> Bool {
-            finish()
+            cancel()
             return super.resignFirstResponder()
         }
 
@@ -142,7 +144,11 @@ struct ShortcutRecorder: NSViewRepresentable {
             recorder?.warn(nil)
             recorder?.apply(shortcut)
             finish()
-            announce("Shortcut saved.")
+            if recorder?.isAvailable() == false {
+                announce("Shortcut unavailable. Choose a shortcut that another app isn’t using.")
+            } else {
+                announce("Shortcut saved.")
+            }
         }
     }
 }

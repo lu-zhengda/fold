@@ -13,19 +13,20 @@ struct PairingSeed {
 
     /// Binary QR payload for direct, trusted transfer. The checksum only catches transcription errors.
     var pairingCard: Data {
-        let bytes = root.withUnsafeBytes { Data($0) }
+        let bytes = Data([1]) + root.withUnsafeBytes { Data($0) }
         return bytes + SHA256.hash(data: bytes).prefix(4)
     }
 
     init?(pairingCard: Data) {
-        let bytes = pairingCard.prefix(32)
-        guard pairingCard.count == 36, SHA256.hash(data: bytes).prefix(4).elementsEqual(pairingCard.suffix(4)) else {
+        let bytes = pairingCard.prefix(33)
+        guard pairingCard.count == 37, bytes.first == 1, bytes.dropFirst().contains(where: { $0 != 0 }),
+              SHA256.hash(data: bytes).prefix(4).elementsEqual(pairingCard.suffix(4)) else {
             return nil
         }
-        root = SymmetricKey(data: bytes)
+        root = SymmetricKey(data: bytes.dropFirst())
     }
 
-    fileprivate var recordKey: SymmetricKey {
+    var recordKey: SymmetricKey {
         HKDF<SHA256>.deriveKey(inputKeyMaterial: root, info: Data("Fold.sync.records.v1".utf8), outputByteCount: 32)
     }
 }
@@ -45,13 +46,15 @@ final class MemoryZone {
 
 /// One immutable addition per random ID. Deletion permanently retires that ID.
 final class SyncExperiment {
-    private enum Failure: Error { case invalidRecord, conflictingAddition }
+    private enum Failure: Error { case invalidRecord }
     private static let context = Data("Fold.sync.v1".utf8)
     private static let capacity = 4_096
     private var key: SymmetricKey?
     private var removed = Set<UUID>()
+    private var quarantined = Set<UUID>()
     private(set) var visible: [UUID: String] = [:]
 
+    var excludedApps = Set<String>()
     var enabled: Bool { key != nil }
 
     func enable(pairing seed: PairingSeed) {
@@ -63,11 +66,13 @@ final class SyncExperiment {
         key = nil
         visible.removeAll()
         removed.removeAll()
+        quarantined.removeAll()
     }
 
     @discardableResult
     func share(_ clip: Clip, payload: Payload, to zone: MemoryZone) throws -> UUID? {
         guard let key, !clip.isPrivate, clip.kind == .text,
+              clip.sourceBundleID.map({ !excludedApps.contains($0) }) ?? excludedApps.isEmpty,
               payload.concealed != true, payload.fileBookmarks == nil,
               payload.items.count == 1, let item = payload.items.first, item.count == 1,
               let bytes = item[NSPasteboard.PasteboardType.string.rawValue],
@@ -79,7 +84,7 @@ final class SyncExperiment {
     }
 
     func delete(_ id: UUID, from zone: MemoryZone) throws {
-        guard let key, visible[id] != nil else { return }
+        guard let key, !removed.contains(id) else { return }
         zone.append(try seal(id, bytes: Data(), key: key))
         removed.insert(id)
         visible[id] = nil
@@ -93,6 +98,7 @@ final class SyncExperiment {
 
     /// Fixed-width plaintext hides text length and operation. Zero length means delete.
     private func seal(_ id: UUID, bytes: Data, key: SymmetricKey) throws -> Data {
+        guard bytes.count <= Self.capacity else { throw Failure.invalidRecord }
         var frame = Data(id.uuidString.utf8)
         frame.append(contentsOf: [UInt8(bytes.count >> 8), UInt8(truncatingIfNeeded: bytes.count)])
         frame.append(bytes)
@@ -107,6 +113,7 @@ final class SyncExperiment {
         guard let key else { return }
         var next = visible
         var deleted = removed
+        var blocked = quarantined
         for record in zone.fetch() {
             guard record.count == 12 + 36 + 2 + Self.capacity + 16 else { throw Failure.invalidRecord }
             let box = try AES.GCM.SealedBox(combined: record)
@@ -115,20 +122,25 @@ final class SyncExperiment {
                 throw Failure.invalidRecord
             }
             let length = Int(frame[36]) * 256 + Int(frame[37])
-            guard length <= Self.capacity else { throw Failure.invalidRecord }
+            guard length <= Self.capacity, frame.dropFirst(38 + length).allSatisfy({ $0 == 0 }) else {
+                throw Failure.invalidRecord
+            }
             if length == 0 {
                 deleted.insert(id)
                 next[id] = nil
-            } else if !deleted.contains(id) {
+            } else if !deleted.contains(id), !blocked.contains(id) {
                 let bytes = Data(frame.dropFirst(38).prefix(length))
-                guard let text = Self.allowedText(bytes) else { throw Failure.invalidRecord }
-                if let existing = next[id], !existing.utf8.elementsEqual(text.utf8) {
-                    throw Failure.conflictingAddition
+                if let text = Self.allowedText(bytes), next[id].map({ $0.utf8.elementsEqual(bytes) }) ?? true {
+                    next[id] = text
+                } else {
+                    /// Quarantine reclassified or conflicting additions locally, regardless of delivery order.
+                    blocked.insert(id)
+                    next[id] = nil
                 }
-                next[id] = text
             }
         }
         visible = next
         removed = deleted
+        quarantined = blocked
     }
 }

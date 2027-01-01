@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import XCTest
 @testable import Fold
 
@@ -13,9 +14,9 @@ final class SyncExperimentTests: XCTestCase {
         Payload(items: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]])
     }
 
-    private func clip(_ payload: Payload) -> Clip {
+    private func clip(_ payload: Payload, kind: ClipKind = .text) -> Clip {
         Clip(id: UUID(), digest: payload.digest, date: .now, source: "Synthetic editor",
-             kind: .text, preview: sample, detail: "Fixture", size: payload.size)
+             kind: kind, preview: sample, detail: "Fixture", size: payload.size)
     }
 
     func testDisabledNeverTouchesTransportAndDropsSession() throws {
@@ -43,6 +44,15 @@ final class SyncExperimentTests: XCTestCase {
             protected.protect(as: kind)
             XCTAssertNil(try first.share(protected, payload: value, to: zone))
         }
+        for kind in ClipKind.allCases where kind != .text {
+            XCTAssertNil(try first.share(clip(value, kind: kind), payload: value, to: zone))
+        }
+        var excluded = clip(value)
+        excluded.sourceBundleID = "example.editor"
+        first.excludedApps = ["example.editor"]
+        XCTAssertNil(try first.share(excluded, payload: value, to: zone))
+        XCTAssertNil(try first.share(clip(value), payload: value, to: zone))
+        first.excludedApps = []
         var concealed = value
         concealed.concealed = true
         var mixed = value
@@ -80,8 +90,12 @@ final class SyncExperimentTests: XCTestCase {
         XCTAssertThrowsError(try second.pull(from: zone))
         XCTAssertTrue(second.visible.isEmpty)
         var damaged = seed.pairingCard
-        damaged[0] ^= 1
+        damaged[1] ^= 1
         XCTAssertNil(PairingSeed(pairingCard: damaged))
+        damaged = seed.pairingCard
+        damaged[36] ^= 1
+        XCTAssertNil(PairingSeed(pairingCard: damaged))
+        XCTAssertNil(PairingSeed(pairingCard: seed.pairingCard + Data([0])))
         XCTAssertNil(PairingSeed(pairingCard: Data()))
         second.enable(pairing: try XCTUnwrap(PairingSeed(pairingCard: seed.pairingCard)))
         try second.pull(from: zone)
@@ -92,12 +106,65 @@ final class SyncExperimentTests: XCTestCase {
         first.enable(pairing: seed)
         second.enable(pairing: seed)
         let value = payload(sample)
-        try first.share(clip(value), payload: value, to: zone)
+        let id = try XCTUnwrap(first.share(clip(value), payload: value, to: zone))
+        try second.pull(from: zone)
+        try first.delete(id, from: zone)
         var corrupted = try XCTUnwrap(zone.records.first)
         corrupted[50] ^= 1
         zone.append(corrupted)
         XCTAssertThrowsError(try second.pull(from: zone))
+        XCTAssertEqual(second.visible, [id: sample])
+    }
+
+    func testBoundaryAndRemoteWithdrawalAfterPairingAgain() throws {
+        first.enable(pairing: seed)
+        let text = String(repeating: "é", count: 2_048)
+        let value = payload(text)
+        let oversized = payload(text + "é")
+        XCTAssertNil(try first.share(clip(oversized), payload: oversized, to: zone))
+        let id = try XCTUnwrap(first.share(clip(value), payload: value, to: zone))
+        second.enable(pairing: seed)
+        try second.pull(from: zone)
+        XCTAssertEqual(second.visible[id], text)
+        second.enable(pairing: PairingSeed())
         XCTAssertTrue(second.visible.isEmpty)
+        second.disable()
+        second.enable(pairing: seed)
+        try second.delete(id, from: zone)
+        try second.delete(id, from: zone)
+        XCTAssertEqual(zone.records.count, 2)
+        try first.pull(from: zone)
+        XCTAssertTrue(first.visible.isEmpty)
+    }
+
+    private func fixture(_ id: UUID, _ text: String, padding: UInt8 = 0) throws -> Data {
+        var frame = Data(id.uuidString.utf8)
+        frame.append(contentsOf: [0, UInt8(text.utf8.count)])
+        frame.append(contentsOf: text.utf8)
+        frame.append(Data(repeating: padding, count: 4_096 - text.utf8.count))
+        let box = try AES.GCM.seal(frame, using: seed.recordKey, authenticating: Data("Fold.sync.v1".utf8))
+        return try XCTUnwrap(box.combined)
+    }
+
+    func testQuarantineDoesNotBlockOtherAddsOrLaterDeletes() throws {
+        first.enable(pairing: seed)
+        let conflict = UUID()
+        let secret = UUID()
+        let safe = UUID()
+        zone.append(try fixture(conflict, "Pear"))
+        zone.append(try fixture(conflict, "Peach"))
+        zone.append(try fixture(secret, "123456"))
+        zone.append(try fixture(safe, sample))
+        try first.pull(from: zone)
+        XCTAssertEqual(first.visible, [safe: sample])
+        zone.append(try fixture(conflict, ""))
+        zone.append(try fixture(secret, ""))
+        second.enable(pairing: seed)
+        try second.pull(from: zone)
+        XCTAssertEqual(second.visible, [safe: sample])
+        zone.append(try fixture(safe, "", padding: 1))
+        XCTAssertThrowsError(try second.pull(from: zone))
+        XCTAssertEqual(second.visible, [safe: sample])
     }
 
     func testDeletionWinsAcrossReorderingReplayAndOfflineAdds() throws {

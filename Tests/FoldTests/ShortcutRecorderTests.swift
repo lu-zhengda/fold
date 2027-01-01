@@ -7,15 +7,8 @@ final class ShortcutRecorderTests: XCTestCase {
     @MainActor
     func testRecordingInstructionsAndEscapeRestoreIdlePresentation() throws {
         _ = NSApplication.shared
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 240, height: 80),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
         let button = ShortcutRecorder.RecorderButton(title: "", target: nil, action: nil)
-        let content = try XCTUnwrap(window.contentView)
-        content.addSubview(button)
+        let window = try makeWindow(containing: button)
         var changes: [Bool] = []
         var applied: [GlobalShortcut] = []
         button.recorder = ShortcutRecorder(
@@ -42,13 +35,7 @@ final class ShortcutRecorderTests: XCTestCase {
         XCTAssertEqual(button.accessibilityHelp(), "Type a new shortcut. Press Escape to cancel.")
         XCTAssertEqual(changes, [true])
 
-        let escape = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil,
-            characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
-            isARepeat: false, keyCode: UInt16(kVK_Escape)
-        ))
-        button.keyDown(with: escape)
+        button.keyDown(with: try keyEvent(code: kVK_Escape, character: "\u{1b}", in: window))
 
         XCTAssertEqual(button.title, "Change ⌃⌥V…")
         XCTAssertEqual(button.toolTip, "Click to change the shortcut.")
@@ -71,5 +58,61 @@ final class ShortcutRecorderTests: XCTestCase {
         XCTAssertEqual(button.toolTip, "Click to set a shortcut.")
         XCTAssertEqual(button.accessibilityLabel(), "Paste Stack shortcut")
         XCTAssertEqual(button.accessibilityValue() as? String, "No shortcut set")
+    }
+
+    @MainActor
+    func testValidationAndConflictsKeepRecordingUntilShortcutIsSaved() throws {
+        _ = NSApplication.shared
+        let button = ShortcutRecorder.RecorderButton(title: "", target: nil, action: nil)
+        let window = try makeWindow(containing: button)
+        var warnings: [String?] = []
+        var changes: [Bool] = []
+        var applied: [GlobalShortcut] = []
+        button.recorder = ShortcutRecorder(
+            label: "Paste Previous shortcut", shortcut: nil, conflicts: [.shelf],
+            apply: { applied.append($0) }, changed: { changes.append($0) }, warn: { warnings.append($0) }
+        )
+
+        button.begin()
+        button.keyDown(with: try keyEvent(code: kVK_ANSI_V, character: "v", in: window))
+        button.keyDown(with: try keyEvent(code: kVK_ANSI_V, character: "v", modifiers: [.control, .option], in: window))
+
+        XCTAssertEqual(warnings.compactMap { $0 }, [
+            "Use Control, Option or Shift-Command with a letter or number. Escape cancels.",
+            "Fold already uses this shortcut. Choose another combination.",
+        ])
+        XCTAssertEqual(changes, [true])
+        XCTAssertTrue(applied.isEmpty)
+        XCTAssertEqual(button.accessibilityValue() as? String, "Recording")
+
+        button.keyDown(with: try keyEvent(code: kVK_ANSI_B, character: "b", modifiers: [.control], in: window))
+
+        XCTAssertEqual(applied, [GlobalShortcut(code: UInt16(kVK_ANSI_B), modifiers: UInt32(controlKey), key: "B")])
+        XCTAssertEqual(changes, [true, false])
+        XCTAssertEqual(warnings.count, 4)
+        XCTAssertNil(try XCTUnwrap(warnings.last))
+    }
+
+    @MainActor
+    private func makeWindow(containing button: NSButton) throws -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 240, height: 80),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        try XCTUnwrap(window.contentView).addSubview(button)
+        return window
+    }
+
+    private func keyEvent(
+        code: Int, character: String, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow
+    ) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil,
+            characters: character, charactersIgnoringModifiers: character,
+            isARepeat: false, keyCode: UInt16(code)
+        ))
     }
 }

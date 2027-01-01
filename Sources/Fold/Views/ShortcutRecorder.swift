@@ -42,12 +42,6 @@ struct ShortcutRecorder: NSViewRepresentable {
             } else {
                 title = shortcut.map { "Change \($0)…" } ?? "Set Shortcut…"
             }
-            if hovering && !recording {
-                attributedTitle = NSAttributedString(string: title, attributes: [
-                    .font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
-                    .foregroundColor: NSColor.controlAccentColor,
-                ])
-            }
             if recording {
                 toolTip = "Type a new shortcut. Press Escape to cancel."
             } else {
@@ -61,16 +55,12 @@ struct ShortcutRecorder: NSViewRepresentable {
 
         override func draw(_ dirtyRect: NSRect) {
             super.draw(dirtyRect)
-            guard recording else { return }
+            guard recording || hovering else { return }
             let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 2.75), xRadius: 6, yRadius: 6)
             outline.lineWidth = 1.5
-            NSColor.controlAccentColor.setStroke()
+            let color: NSColor = recording ? .controlAccentColor : .labelColor.withAlphaComponent(0.45)
+            color.setStroke()
             outline.stroke()
-        }
-
-        override func resetCursorRects() {
-            super.resetCursorRects()
-            addCursorRect(bounds, cursor: .pointingHand)
         }
 
         override func updateTrackingAreas() {
@@ -84,22 +74,23 @@ struct ShortcutRecorder: NSViewRepresentable {
 
         override func mouseEntered(with event: NSEvent) {
             hovering = true
-            refresh()
+            needsDisplay = true
         }
 
         override func mouseExited(with event: NSEvent) {
             hovering = false
-            refresh()
+            needsDisplay = true
         }
 
         @objc func begin() {
-            if recording { finish(); return }
+            if recording { cancel(); return }
             guard let window, window.makeFirstResponder(self) else { return }
             recording = true
             recorder?.warn(nil)
             recorder?.changed(true)
             NotificationCenter.default.addObserver(self, selector: #selector(finish), name: NSWindow.didResignKeyNotification, object: window)
             refresh()
+            if let toolTip { announce(toolTip) }
         }
 
         @objc func finish() {
@@ -108,6 +99,22 @@ struct ShortcutRecorder: NSViewRepresentable {
             NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
             recorder?.changed(false)
             refresh()
+        }
+
+        private func cancel() {
+            finish()
+            announce("Shortcut recording canceled.")
+        }
+
+        private func warn(_ message: String) {
+            recorder?.warn(message)
+            announce(message)
+        }
+
+        private func announce(_ message: String) {
+            NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [
+                .announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+            ])
         }
 
         override func resignFirstResponder() -> Bool {
@@ -123,18 +130,19 @@ struct ShortcutRecorder: NSViewRepresentable {
 
         override func keyDown(with event: NSEvent) {
             guard recording else { super.keyDown(with: event); return }
-            if event.keyCode == kVK_Escape { finish(); return }
+            if event.keyCode == kVK_Escape { cancel(); return }
             guard let shortcut = GlobalShortcut(event: event) else {
-                recorder?.warn("Use Control, Option or Shift-Command with a letter or number. Escape cancels.")
+                warn("Use Control, Option or Shift-Command with a letter or number. Escape cancels.")
                 return
             }
             guard !(recorder?.conflicts.contains(where: { shortcut.conflicts(with: $0) }) ?? false) else {
-                recorder?.warn("Fold already uses this shortcut. Choose another combination.")
+                warn("Fold already uses this shortcut. Choose another combination.")
                 return
             }
             recorder?.warn(nil)
             recorder?.apply(shortcut)
             finish()
+            announce("Shortcut saved.")
         }
     }
 }

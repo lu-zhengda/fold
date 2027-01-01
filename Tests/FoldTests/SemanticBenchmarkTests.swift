@@ -46,7 +46,7 @@ final class SemanticBenchmarkTests: XCTestCase {
         var clips: [Clip] = []
         var cases: [(String, Set<UUID>)] = []
         for line in try rows("search.tsv") {
-            let fields = line.components(separatedBy: "|")
+            let fields = line.components(separatedBy: "\t")
             XCTAssertEqual(fields.count, 3)
             let pair = fields.dropFirst().map(clip)
             cases.append((fields[0], Set(pair.map(\.id))))

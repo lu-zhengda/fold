@@ -414,7 +414,7 @@ struct FoldSettingsView: View {
                         .toggleStyle(.switch).labelsHidden()
                 }
                 caption(store.semanticUnavailable
-                    ? "English embeddings are unavailable on this Mac. Keyword search still finds public clips."
+                    ? "English embeddings are unavailable on this Mac. Keyword search excludes private clips while this is on."
                     : "Experimental English search and topic labels for recent clips. Private clips stay out of search. Turning this off clears the in-memory index.")
             }
             historyCard

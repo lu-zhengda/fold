@@ -1,50 +1,50 @@
-train timetable|Check railway departure times at the station|Train timetable for the weekend express
-hotel booking|Hotel booking confirmed for two nights|Reservation at the seaside inn includes breakfast
-plane tickets|Flight reservation and boarding pass|Airfare receipt for the return journey
-rental car|Pick up the hired vehicle at arrivals|Rental car drop off instructions
-walking directions|Pedestrian route from the museum to the park|Walking directions to the library entrance
-dinner ideas|Evening meal suggestions for a crowd|Dinner ideas for a vegetarian guest
-baking bread|Sourdough loaf recipe with yeast and flour|Baking bread at home without a mixer
-coffee shop|Espresso bar near the waterfront|Coffee shop opening hours
-grocery list|Buy milk eggs butter and apples at the supermarket|Grocery list for the week
-pasta sauce|Tomato and basil spaghetti dressing|Pasta sauce with roasted garlic
-team meeting|Team meeting agenda and notes|Staff discussion scheduled after lunch
-vacation request|Annual leave approval form|Request time off for summer holidays
-job interview|Prepare questions for the candidate screening|Job interview schedule for engineers
-project deadline|Final delivery date for the design proposal|Project deadline moved to Friday
-office relocation|Moving the workplace to a new building|Office relocation checklist
-compiler error|Build failed due to incompatible types|Compiler error in the main module
-database backup|Nightly SQL dump and restore procedure|Database backup retention policy
-slow website|Web page loading speed investigation|Slow website performance report
-software release|Publish a new version of the application|Software release checklist
-unit tests|Automated checks for individual functions|Unit tests for the parser
-package tracking|Parcel shipment status and delivery estimate|Package tracking link from the store
-return policy|Refund and exchange rules for purchases|Return policy for unopened goods
-shoe size|Footwear measurement chart|Shoe size conversion table
-bike repair|Fix the flat tire on the bicycle|Bike repair workshop hours
-furniture sale|Discounts on sofas and dining tables|Furniture sale starts tomorrow
-electric bill|Monthly electricity charges due soon|Power utility payment reminder
-tax forms|Income declaration documents for filing|Tax forms for the current year
-monthly budget|Household spending plan and savings goals|Monthly budget spreadsheet
-invoice payment|Settle the outstanding balance for services|Invoice payment confirmation
-currency exchange|Convert euros to dollars at the bank|Currency exchange rates for travel
-dentist visit|Dental checkup and teeth cleaning appointment|Dentist visit next Tuesday
-eye exam|Vision test at the optometrist|Eye exam and glasses prescription
-pharmacy hours|Drugstore opening and closing times|Pharmacy hours on weekends
-sleep advice|Tips for better rest at night|Sleep advice for frequent travelers
-flu shot|Seasonal influenza vaccination clinic|Flu shot appointment reminder
-running shoes|Sneakers for jogging on trails|Running shoes for long distances
-football game|Soccer match tickets for the stadium|Football game kickoff time
-swimming lessons|Learn to swim at the indoor pool|Swimming lessons for beginners
-yoga class|Group stretching and meditation session|Yoga class at the community center
-marathon training|Endurance workouts for a long distance race|Marathon training plan for spring
-car parking|Vehicle garage entrance on the lower level|Reserve a space in the parking lot
-rain prediction|Weather forecast for showers tonight|Chance of precipitation tomorrow morning
-lost luggage|Missing suitcase report at baggage claim|Airline baggage recovery desk
-phone charger|Mobile battery charging cable|USB power adapter for my smartphone
-house cleaning|Home housekeeping service booking|Residential cleaner appointment
-movie tickets|Cinema seat reservations|Film screening admission passes
-cat food|Wet kitten meals|Feline nutrition and feeding guide
-music lessons|Private piano instruction|Beginner guitar classes
-bus ticket|Coach fare receipt|Transit pass for the city buses
-flower delivery|Send a bouquet of roses|Florist shipping confirmation
+train timetable	Check railway departure times at the station	Train timetable for the weekend express
+hotel booking	Hotel booking confirmed for two nights	Reservation at the seaside inn includes breakfast
+plane tickets	Flight reservation and boarding pass	Airfare receipt for the return journey
+rental car	Pick up the hired vehicle at arrivals	Rental car drop off instructions
+walking directions	Pedestrian route from the museum to the park	Walking directions to the library entrance
+dinner ideas	Evening meal suggestions for a crowd	Dinner ideas for a vegetarian guest
+baking bread	Sourdough loaf recipe with yeast and flour	Baking bread at home without a mixer
+coffee shop	Espresso bar near the waterfront	Coffee shop opening hours
+grocery list	Buy milk eggs butter and apples at the supermarket	Grocery list for the week
+pasta sauce	Tomato and basil spaghetti dressing	Pasta sauce with roasted garlic
+team meeting	Team meeting agenda and notes	Staff discussion scheduled after lunch
+vacation request	Annual leave approval form	Request time off for summer holidays
+job interview	Prepare questions for the candidate screening	Job interview schedule for engineers
+project deadline	Final delivery date for the design proposal	Project deadline moved to Friday
+office relocation	Moving the workplace to a new building	Office relocation checklist
+compiler error	Build failed due to incompatible types	Compiler error in the main module
+database backup	Nightly SQL dump and restore procedure	Database backup retention policy
+slow website	Web page loading speed investigation	Slow website performance report
+software release	Publish a new version of the application	Software release checklist
+unit tests	Automated checks for individual functions	Unit tests for the parser
+package tracking	Parcel shipment status and delivery estimate	Package tracking link from the store
+return policy	Refund and exchange rules for purchases	Return policy for unopened goods
+shoe size	Footwear measurement chart	Shoe size conversion table
+bike repair	Fix the flat tire on the bicycle	Bike repair workshop hours
+furniture sale	Discounts on sofas and dining tables	Furniture sale starts tomorrow
+electric bill	Monthly electricity charges due soon	Power utility payment reminder
+tax forms	Income declaration documents for filing	Tax forms for the current year
+monthly budget	Household spending plan and savings goals	Monthly budget spreadsheet
+invoice payment	Settle the outstanding balance for services	Invoice payment confirmation
+currency exchange	Convert euros to dollars at the bank	Currency exchange rates for travel
+dentist visit	Dental checkup and teeth cleaning appointment	Dentist visit next Tuesday
+eye exam	Vision test at the optometrist	Eye exam and glasses prescription
+pharmacy hours	Drugstore opening and closing times	Pharmacy hours on weekends
+sleep advice	Tips for better rest at night	Sleep advice for frequent travelers
+flu shot	Seasonal influenza vaccination clinic	Flu shot appointment reminder
+running shoes	Sneakers for jogging on trails	Running shoes for long distances
+football game	Soccer match tickets for the stadium	Football game kickoff time
+swimming lessons	Learn to swim at the indoor pool	Swimming lessons for beginners
+yoga class	Group stretching and meditation session	Yoga class at the community center
+marathon training	Endurance workouts for a long distance race	Marathon training plan for spring
+car parking	Vehicle garage entrance on the lower level	Reserve a space in the parking lot
+rain prediction	Weather forecast for showers tonight	Chance of precipitation tomorrow morning
+lost luggage	Missing suitcase report at baggage claim	Airline baggage recovery desk
+phone charger	Mobile battery charging cable	USB power adapter for my smartphone
+house cleaning	Home housekeeping service booking	Residential cleaner appointment
+movie tickets	Cinema seat reservations	Film screening admission passes
+cat food	Wet kitten meals	Feline nutrition and feeding guide
+music lessons	Private piano instruction	Beginner guitar classes
+bus ticket	Coach fare receipt	Transit pass for the city buses
+flower delivery	Send a bouquet of roses	Florist shipping confirmation

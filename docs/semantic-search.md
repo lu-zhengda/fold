@@ -16,16 +16,16 @@ Fold uses Apple's Natural Language English sentence embedding on a serial worker
 
 Run `FOLD_BENCHMARK=1 swift test -c release --filter SemanticBenchmarkTests` on a Mac with the English asset. Missing vectors fail the requested measurement. The regular test suite leaves the measurement disabled.
 
-Each line of [search.tsv](../Benchmarks/search.tsv) contains a query and two judged relevant clips separated by pipes. Four templates per [background subject](../Benchmarks/background.txt) add 160 distractors, including links represented as plain text. The fixed reverse order puts distractors first. The first 40 queries include many literal matches. The final ten emphasize paraphrases. The 0.50 cutoff was selected during development after trying 0.55 on the first 40 queries. This is a development set, with no claim of generalization to real histories.
+Each line of [search.tsv](../Benchmarks/search.tsv) contains a query and two judged relevant clips separated by tabs. Four templates per [background subject](../Benchmarks/background.txt) add 160 distractors, including links represented as plain text. The fixed reverse order puts distractors first. The first 40 queries include many literal matches. The final ten emphasize paraphrases. The 0.50 cutoff was selected during development after trying 0.55 on the first 40 queries. This is a development set, with no claim of generalization to real histories.
 
 One release XCTest run on Apple M5 Max, macOS 27.3.1, 260 clips, 50 queries. Recall averages the fraction of the two judged clips retrieved in the first five. MRR averages the reciprocal rank of the first judged hit, with zero for a miss. Query times are nearest-rank percentiles of one pass per method and exclude rendering and initial indexing.
 
 | Method | Recall@5 | MRR | p50 ms | p95 ms |
 | --- | ---: | ---: | ---: | ---: |
 | Keyword | 0.370 | 0.740 | 0.316 | 0.350 |
-| Keyword plus meaning | 0.510 | 0.827 | 1.674 | 1.876 |
+| Keyword plus meaning | 0.510 | 0.827 | 1.574 | 1.787 |
 
-Keyword indexing took 0.37 ms. Additional semantic indexing took 606.65 ms including model loading, topic vectors and classification. The topic decision averaged 0.00077 ms per existing vector over 100 passes. End-to-end indexing averaged 2.33 ms per clip. 39 of 260 clips received labels. Peak process RSS rose from 21.16 to 57.44 MiB (+36.28 MiB). These are XCTest high-water marks including framework allocations, not retained index sizes.
+Keyword indexing took 0.37 ms. Additional semantic indexing took 608.15 ms including model loading, topic vectors and classification. The topic decision averaged 0.00073 ms per existing vector over 100 passes. End-to-end indexing averaged 2.34 ms per clip. 39 of 260 clips received labels. Peak process RSS rose from 21.19 to 55.84 MiB (+34.66 MiB). These are XCTest high-water marks including framework allocations, not retained index sizes.
 
 For size, build each revision using `build_bundle` in [package.sh](../script/package.sh), sign ad hoc and sum regular file lengths excluding symlinks inside the universal app. The baseline at `4042c3d` measured 11,355,626 bytes. The experiment measured 11,475,098 bytes, a gain of 119,472 bytes (1.05%). No model ships inside the app.
 

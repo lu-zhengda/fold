@@ -30,4 +30,4 @@ Turn on **Settings → Capture → Search Text in Images**. Once recognition fin
 | HEX color | **Color As** offers RGB, HSL and SwiftUI values. | Plain text |
 | Finder items | **Reveal in Finder** (⌘O) shows available originals. | File paths, one per line |
 
-[Back to the shelf shortcuts](../README.md#use-the-shelf)
+[Back to the shelf shortcuts](GUIDE.md#use-the-shelf)

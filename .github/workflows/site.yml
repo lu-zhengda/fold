@@ -18,6 +18,7 @@ concurrency:
 jobs:
   scope:
     runs-on: macos-latest
+    timeout-minutes: 10
     outputs:
       only: ${{ steps.diff.outputs.only }}
     steps:
@@ -43,6 +44,7 @@ jobs:
     # Only supply the protected names when CI's paths-ignore excludes the PR.
     name: ${{ needs.scope.outputs.only == 'true' && 'test' || 'site-check' }}
     runs-on: macos-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,6 +74,7 @@ jobs:
     if: needs.scope.outputs.only == 'true'
     name: ${{ needs.scope.outputs.only == 'true' && 'secret-scan' || 'site-scan' }}
     runs-on: macos-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,6 +87,7 @@ jobs:
     needs: check
     if: github.event_name == 'push'
     runs-on: macos-latest
+    timeout-minutes: 10
     permissions:
       pages: write
       id-token: write

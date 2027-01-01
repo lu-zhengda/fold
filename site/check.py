@@ -9,6 +9,8 @@ from urllib.parse import unquote, urljoin, urlsplit
 from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent / "public"
+# Pages URLs are case-sensitive even on a case-insensitive checkout.
+FILES = {path.relative_to(ROOT).as_posix() for path in ROOT.rglob("*") if path.is_file()}
 HOME = "https://lu-zhengda.github.io/fold/"
 LATEST = "https://github.com/lu-zhengda/fold/releases/latest"
 
@@ -61,8 +63,8 @@ def check_url(url):
         return
     path = unquote(target.path)
     require(path.startswith("/fold/"), f"Outside project site: {url}")
-    asset = ROOT / (path[len("/fold/"):] or "index.html")
-    require(ROOT in asset.resolve().parents and asset.is_file(), f"Missing asset: {url}")
+    name = path[len("/fold/"):] or "index.html"
+    require(name in FILES and ROOT in (ROOT / name).resolve().parents, f"Missing asset: {url}")
     if target.fragment:
         require(unquote(target.fragment) in page.ids, f"Missing anchor: {url}")
 

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fold — Free, open-source clipboard manager for Mac</title>
+  <meta name="description" content="Search encrypted clipboard history on your Mac, unlock private clips with Touch ID and find text in screenshots. Free and open source for macOS Tahoe and macOS 27.">
+  <link rel="canonical" href="https://lu-zhengda.github.io/fold/">
+  <link rel="icon" href="fold.png" type="image/png">
+  <link rel="stylesheet" href="style.css">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Fold — Free clipboard history for Mac">
+  <meta property="og:description" content="Find an earlier copy, search inside screenshots and keep private clips behind Touch ID.">
+  <meta property="og:url" content="https://lu-zhengda.github.io/fold/">
+  <meta property="og:image" content="https://lu-zhengda.github.io/fold/share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Fold’s icon and clipboard shelf showing four clips ready to paste in order.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Fold — Free clipboard history for Mac">
+  <meta name="twitter:description" content="Encrypted clipboard history, private clips and screenshot search on your Mac.">
+  <meta name="twitter:image" content="https://lu-zhengda.github.io/fold/share.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Fold",
+    "operatingSystem": "macOS",
+    "applicationCategory": "UtilitiesApplication",
+    "downloadUrl": "https://github.com/lu-zhengda/fold/releases/latest",
+    "offers": {"@type": "Offer", "price": 0, "priceCurrency": "USD"}
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <strong><img src="fold.png" alt="" width="48" height="48">Fold</strong>
+    <nav aria-label="Main">
+      <a href="#faq">FAQ</a>
+      <a href="#feedback">Feedback</a>
+      <a href="https://github.com/lu-zhengda/fold">GitHub</a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero">
+      <h1>Find it in Fold.<br>Paste it again.</h1>
+      <p>A free, open-source clipboard manager for Mac. Search your encrypted history and unlock private clips with Touch ID.</p>
+      <a class="download" href="https://github.com/lu-zhengda/fold/releases/latest">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
+        </svg>
+        Download for Mac
+      </a>
+      <div class="install">macOS 26 or 27 <a href="#install">Install with Homebrew</a></div>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="shelf-with-stack-dark.png">
+        <img src="shelf-with-stack-light.png" width="1720" height="950" alt="Fold’s shelf with a masked password, a color, a link and an order number selected for pasting into Notes.">
+      </picture>
+    </section>
+    <section class="guide">
+      <h2>Find your last copy</h2>
+      <p>Press <kbd>Control</kbd> <kbd>Option</kbd> <kbd>V</kbd> or click Fold in the menu bar. Start typing, pick a clip and press Return to copy it again.</p>
+      <dl>
+        <dt>Search inside screenshots</dt>
+        <dd>Remember a word on a receipt? Search for it. Fold reads image text on your Mac.</dd>
+        <dt>Keep a few things handy</dt>
+        <dd>Save a reply to Favorites or put all the links for a trip on one pinboard.</dd>
+        <dt>Fill in a form in order</dt>
+        <dd>Copy a name, address and order number to Paste Stack. Paste them one at a time without switching back.</dd>
+        <dt>Paste just what you need</dt>
+        <dd>Press Command–K to remove tracking from a link, copy text from an image or format JSON. Fold keeps the original.</dd>
+      </dl>
+    </section>
+    <section id="install">
+      <h2>Install Fold</h2>
+      <p>Open the .dmg from the <a href="https://github.com/lu-zhengda/fold/releases/latest">latest release</a>, drag Fold into Applications and open it. If you use Homebrew, run this in Terminal instead.</p>
+      <code>brew install --cask lu-zhengda/tap/fold</code>
+    </section>
+    <section id="faq">
+      <h2>Common questions</h2>
+      <details>
+        <summary>Will Fold run on my Mac?</summary>
+        <p>Fold supports macOS 26 (Tahoe) and macOS 27. The download includes Apple silicon and Intel versions.</p>
+      </details>
+      <details>
+        <summary>What stays on my Mac?</summary>
+        <p>Your clipboard history, including recognized image text, stays on your Mac. Fold encrypts saved history using a key in your login Keychain. There’s no account or tracking.</p>
+      </details>
+      <details>
+        <summary>What happens when I copy a password?</summary>
+        <p>By default, Fold saves and masks clips marked confidential by password managers and items it detects as sensitive. Unlock them with Touch ID or your Mac password. Detection can miss secrets. Pause capture before copying anything you want to leave out.</p>
+        <p>Once you copy a private clip again, other apps with clipboard access can read it.</p>
+      </details>
+      <details>
+        <summary>Which permissions do I need?</summary>
+        <p>Allow Fold to read your clipboard when prompted. If you want Auto Paste to paste directly into another app, grant Accessibility access too.</p>
+      </details>
+      <details>
+        <summary>How do I get updates?</summary>
+        <p>Check for updates in Settings → General or turn on automatic updates there. Update checks contact GitHub. You can also use <a href="https://github.com/lu-zhengda/fold/releases">GitHub Releases</a>.</p>
+      </details>
+    </section>
+    <section id="feedback">
+      <h2>How’s Fold working for you?</h2>
+      <p>Fold is free to use under the <a href="https://github.com/lu-zhengda/fold/blob/main/LICENSE">MIT license</a>. If you try it, I’d love to hear what you used it for and what got in your way.</p>
+      <nav aria-label="Feedback on GitHub">
+        <a href="https://github.com/lu-zhengda/fold/issues/new?template=feedback.yml">Share feedback</a>
+        <a href="https://github.com/lu-zhengda/fold/issues/new?template=bug.yml">Report a bug</a>
+        <a href="https://github.com/lu-zhengda/fold/issues/new?template=feature.yml">Request a feature</a>
+      </nav>
+    </section>
+  </main>
+</body>
+</html>

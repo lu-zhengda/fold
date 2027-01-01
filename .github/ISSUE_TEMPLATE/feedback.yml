@@ -1,0 +1,11 @@
+name: Share feedback
+description: Tell us how Fold fits into your day.
+body:
+  - type: markdown
+    attributes:
+      value: This is public. Use sample data and omit personal details, clipboard contents and raw logs. [Report security issues privately](https://github.com/lu-zhengda/fold/security/advisories/new).
+  - type: textarea
+    attributes:
+      label: What worked well or got in your way?
+    validations:
+      required: true

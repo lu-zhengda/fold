@@ -390,6 +390,7 @@ struct HistorySplitView: View {
         } : nil
         return ClipCard(
             clip: clip,
+            topic: store.topic(for: clip),
             query: interactive ? store.query : "",
             canPaste: canInsert,
             drawsFill: popout || showsCardFill,
@@ -422,7 +423,10 @@ struct HistorySplitView: View {
             if count > 0 {
                 EmptyShelf(symbol: "magnifyingglass", title: "No matches on this pinboard", detail: "\(count) \(count == 1 ? "match" : "matches") in History.", button: "Search All History") { store.boardID = nil }
             } else {
-                EmptyShelf(symbol: "magnifyingglass", title: "No matches", detail: "Try fewer words, app:Safari, type:image or type:private.", button: "Clear Search") { store.query = "" }
+                let hint = store.preferences.semanticSearch
+                    ? "Try fewer words, app:Safari or type:image. Private clips are excluded."
+                    : "Try fewer words, app:Safari, type:image or type:private."
+                EmptyShelf(symbol: "magnifyingglass", title: "No matches", detail: hint, button: "Clear Search") { store.query = "" }
             }
         } else if let board {
             let hasClips = !store.history.clips.isEmpty

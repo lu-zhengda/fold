@@ -21,6 +21,7 @@ If Homebrew asks you to trust the cask, run `brew trust --cask lu-zhengda/tap/fo
 Copy a few items, then press **Control–Option–V** or click Fold in the menu bar. Type to search, use the arrow keys to select a clip and press **Return**. If the button says **Copy**, press **Command–V** where you want to paste.
 
 - **Find a screenshot by the words in it.** Fold recognizes text on your Mac. You can also search by app, name or type.
+- **Find a clip when you forget the exact words.** Turn on Search by Meaning in Settings → Capture. This experimental English-only feature is off by default. It skips private clips and runs entirely on your Mac. Your clips and searches never leave it.
 - **Keep private clips masked.** Unlock them with Touch ID or your Mac password. Fold saves confidential copies by default, including marked password-manager items. Detection can miss secrets. Pause capture to keep a copy out entirely.
 - **Save what you reuse.** Put addresses in Favorites or collect links on a pinboard.
 - **Paste several items in order.** Queue them in Paste Stack, or set a Paste Previous shortcut to get back the item you just replaced.

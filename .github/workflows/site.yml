@@ -1,0 +1,99 @@
+name: Site
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/site.yml']
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/site.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scope:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    outputs:
+      only: ${{ steps.diff.outputs.only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Match the PR's three-dot diff, including both sides of renames.
+          git diff --no-renames --name-only "$BASE...$HEAD_SHA" -- . ':(exclude)site/**' > "$RUNNER_TEMP/outside"
+          if [[ ! -s "$RUNNER_TEMP/outside" ]]; then
+            echo 'only=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  check:
+    needs: scope
+    # Only supply the protected names when CI's paths-ignore excludes the PR.
+    name: ${{ needs.scope.outputs.only == 'true' && 'test' || 'site-check' }}
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: needs.scope.outputs.only == 'true' && github.actor != 'dependabot[bot]'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: ./script/check-pr-standard.sh
+      - run: python3 site/check.py
+      - name: Ensure GNU tar is available for Pages
+        if: github.event_name == 'push'
+        run: command -v gtar || brew install gnu-tar
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.event_name == 'push'
+        id: upload
+        continue-on-error: true
+        with:
+          path: site/public
+          retention-days: 1
+      - name: Require a successful Pages upload before deployment
+        if: steps.upload.outcome == 'failure'
+        run: exit 1
+
+  scan:
+    needs: scope
+    if: needs.scope.outputs.only == 'true'
+    name: ${{ needs.scope.outputs.only == 'true' && 'secret-scan' || 'site-scan' }}
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash script/install-gitleaks.sh
+      - run: ./script/lint-secrets.sh
+
+  deploy:
+    needs: check
+    if: github.event_name == 'push'
+    runs-on: macos-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

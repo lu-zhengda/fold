@@ -26,7 +26,7 @@ Run `swift test --filter <test name>` with any name below. The named pasteboard 
 - `testPrettyJSONExpansionIsBoundedDuringDiscoveryAndRestore` uses 256 nested arrays and 41,001 values. The input fits menu discovery, but indentation takes the result over the clipboard budget.
 - `testLongClipNamesHaveBoundedLayoutAlternatives` keeps the full 1,001-word title as the first option and caps the total at 64. This checks the work directly without a machine-dependent timing threshold.
 
-Accessibility, authentication and paste destinations use test doubles in the deterministic tests. Actual Finder grants and the receiving app’s paste timing still need a Mac. The [Finder keyboard check](../README.md#finder-keyboard-check) covers the manual path.
+Accessibility, authentication and paste destinations use test doubles in the deterministic tests. Actual Finder grants and the receiving app’s paste timing still need a Mac. The [Finder keyboard check](CONTRIBUTING.md#finder-keyboard-check) covers the manual path.
 
 ## Restart and delivery boundaries
 

@@ -1,0 +1,21 @@
+name: Report a bug
+description: Tell us what went wrong.
+body:
+  - type: markdown
+    attributes:
+      value: This is public. Use sample data and omit personal details, clipboard contents and raw logs. [Report security issues privately](https://github.com/lu-zhengda/fold/security/advisories/new).
+  - type: textarea
+    attributes:
+      label: Which versions of Fold and macOS are you using?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How can we reproduce the problem?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What did you expect and what happened instead?
+    validations:
+      required: true

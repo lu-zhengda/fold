@@ -15,6 +15,7 @@ Fold is a local-only macOS clipboard-history app (Swift 5.10, SwiftPM). It lives
 | `Resources/` | `Info.plist`, `Fold.icns` |
 | `Package.swift` | SwiftPM package (executable `Fold`, macOS 26 minimum, macOS 26 and 27 supported) |
 | `script/` | Build, verify, release, and packaging shell scripts |
+| `site/` | Static Pages files in `public/` and offline validator `python3 site/check.py` |
 | `.github/workflows/` | GitHub Actions (macOS CI) |
 
 Packaging builds a universal `Fold.app` (arm64 + x86_64) via `script/package.sh`, used by verify and release scripts.
@@ -66,13 +67,13 @@ Published-release verification (download, checksum, Gatekeeper, optional Homebre
 ## Continuous integration
 
 - **Runner:** `macos-latest` only (GitHub-hosted). This is a public repo — do not add self-hosted runners.
-- **Required status check:** the `test` job in `.github/workflows/ci.yml` (workflow name **CI**).
-- **Triggers:** `push` / `pull_request` to `main`, `workflow_dispatch`.
+- **Required status checks:** `test` and `secret-scan`. CI supplies both for app and mixed changes. For site-only PRs, `site.yml` supplies `test` through site validation and runs the same secret scan.
+- **Triggers:** App CI runs on pushes and pull requests to `main` excluding site-only changes, plus `workflow_dispatch`. The Site workflow checks changes to `site/**` or its own workflow on PRs and pushes to `main`. Only matching pushes publish Pages.
 - **Actions:** every `uses:` must stay pinned to a full commit SHA (repository policy). Do not add unpinned or floating action refs.
 - **Schedules:** no `schedule:` triggers — workflows are CI/CD only, not cron jobs.
-- **Release:** `.github/workflows/release-on-merge.yml` runs on `pull_request: closed` (merged only) and `workflow_dispatch` (bump input), plans the tag with `script/plan-release.sh`, and calls `.github/workflows/release-publish.yml` (jobs `build`, `publish`, `homebrew-cask`, `verify-published-release`). It never runs on pull request opened/synchronize.
+- **Release:** `.github/workflows/release-on-merge.yml` runs on `pull_request: closed` (merged only, excluding site-only changes) and `workflow_dispatch` (bump input), plans the tag with `script/plan-release.sh`, and calls `.github/workflows/release-publish.yml` (jobs `build`, `publish`, `homebrew-cask`, `verify-published-release`). It never runs on pull request opened/synchronize.
 - **Release verify:** `.github/workflows/verify-release.yml` is `workflow_dispatch` only (job `verify`) for re-checking a published release. Releases made with `GITHUB_TOKEN` do not fire `release: published`, so the release workflow verifies inline.
-- **Concurrency:** CI and verify workflows use `cancel-in-progress: true` on the same ref. The release workflow is the exception: one `fold-release` group with `cancel-in-progress: false`, so a signing run is never cancelled.
+- **Concurrency:** CI and verify workflows use `cancel-in-progress: true` on the same ref. Site cancels superseded PR runs and queues main deployments. The release workflow uses one `fold-release` group with `cancel-in-progress: false`, so a signing run is never cancelled.
 
 The `test` job runs `./script/verify.sh --launch` and uploads Swift coverage when present.
 

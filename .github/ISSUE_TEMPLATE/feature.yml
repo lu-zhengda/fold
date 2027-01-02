@@ -1,0 +1,16 @@
+name: Request a feature
+description: Suggest a change to Fold.
+body:
+  - type: markdown
+    attributes:
+      value: This is public. Use sample data and omit personal details, clipboard contents and raw logs. [Report security issues privately](https://github.com/lu-zhengda/fold/security/advisories/new).
+  - type: textarea
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How would you like Fold to help?
+    validations:
+      required: true

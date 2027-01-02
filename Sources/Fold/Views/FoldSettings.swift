@@ -372,9 +372,16 @@ struct FoldSettingsView: View {
                 }
             },
             changed: { store.recordingShortcut = $0 },
-            warn: { shortcutWarning = $0 }
+            warn: { shortcutWarning = $0 },
+            isAvailable: {
+                switch slot {
+                case .shelf: store.shortcutAvailable
+                case .previous: store.previousShortcutAvailable
+                case .stack: store.stackShortcutAvailable
+                }
+            }
         )
-        .frame(width: 132, height: 28)
+        .frame(width: 194, height: 28)
     }
 
     private var capture: some View {

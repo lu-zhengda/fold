@@ -23,6 +23,8 @@ def require(condition, message):
 class Page(HTMLParser):
     def __init__(self):
         super().__init__()
+        self.in_head = False
+        self.bing_tags = []
         self.ids = set()
         self.urls = []
         self.fields = {}
@@ -30,6 +32,8 @@ class Page(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if tag in ("head", "body"):
+            self.in_head = tag == "head"
         if "id" in a:
             self.ids.add(a["id"])
         for key in ("href", "src"):
@@ -38,6 +42,9 @@ class Page(HTMLParser):
         if "srcset" in a:
             self.urls.extend(item.strip().split(" ")[0] for item in a["srcset"].split(","))
         if tag == "meta":
+            if a.get("name") == "msvalidate.01":
+                require(self.in_head, "Bing verification must be in <head>")
+                self.bing_tags.append(a.get("content"))
             self.fields[a.get("property", a.get("name"))] = a.get("content", "")
         if tag == "link":
             self.fields[a.get("rel")] = a.get("href", "")
@@ -51,6 +58,8 @@ class Page(HTMLParser):
             self.fields[self.collect] = data.strip()
 
     def handle_endtag(self, tag):
+        if tag == "head":
+            self.in_head = False
         if tag == self.collect:
             self.collect = None
 
@@ -72,6 +81,8 @@ def check_url(url):
 page = Page()
 page.feed((ROOT / "index.html").read_text())
 page.close()
+require(page.bing_tags == ["35E64F329BCFF538F6612297A442FCBF"],
+        "Expected exactly one matching Bing verification tag")
 fields = page.fields
 for key in ("title", "description", "canonical", "icon", "stylesheet", "og:title",
             "og:type", "og:url", "og:description", "og:image", "twitter:card",

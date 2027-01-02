@@ -25,6 +25,7 @@ class Page(HTMLParser):
         super().__init__()
         self.in_head = False
         self.bing_tags = []
+        self.google_tags = []
         self.ids = set()
         self.urls = []
         self.fields = {}
@@ -45,6 +46,9 @@ class Page(HTMLParser):
             if a.get("name") == "msvalidate.01":
                 require(self.in_head, "Bing verification must be in <head>")
                 self.bing_tags.append(a.get("content"))
+            if a.get("name") == "google-site-verification":
+                require(self.in_head, "Google verification must be in <head>")
+                self.google_tags.append(a.get("content"))
             self.fields[a.get("property", a.get("name"))] = a.get("content", "")
         if tag == "link":
             self.fields[a.get("rel")] = a.get("href", "")
@@ -83,6 +87,8 @@ page.feed((ROOT / "index.html").read_text())
 page.close()
 require(page.bing_tags == ["35E64F329BCFF538F6612297A442FCBF"],
         "Expected exactly one matching Bing verification tag")
+require(page.google_tags == ["IBqdV9aHddkKjitGYIK5drm7v_cNhh1giMiYsEMXEpc"],
+        "Expected exactly one matching Google verification tag")
 fields = page.fields
 for key in ("title", "description", "canonical", "icon", "stylesheet", "og:title",
             "og:type", "og:url", "og:description", "og:image", "twitter:card",
